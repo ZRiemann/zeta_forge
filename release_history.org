@@ -5,6 +5,19 @@
 
 * Release History
 
+** v1.26.0 - 2026-11-23T02:24:11Z
+:PROPERTIES:
+:CUSTOM_ID: v1.26.0
+:END:
+
+*** Changes
+- Repair an installed project-pinned Rust toolchain by adding missing components or targets and then verifying the result.
+- Report missing requirements and Rustup listing errors with the affected toolchain version.
+
+*** Validation
+- The earlier focused run passed 17 Rust host-toolchain and Zig tests. An isolated Rust 1.97.1 toolchain recovered missing rustfmt and Clippy and was reused on rerun.
+- Checked the staged diff for whitespace errors during the commit.
+
 ** v1.25.0 - 2026-11-20T01:31:01Z
 :PROPERTIES:
 :CUSTOM_ID: v1.25.0

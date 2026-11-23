@@ -24,7 +24,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--toolchain", choices=("rust", "zig"),
-        help="Install only the selected Forge-approved toolchain.",
+        help="Install or repair the selected Forge-approved toolchain.",
     )
     parser.add_argument(
         "--rust-project", type=Path,

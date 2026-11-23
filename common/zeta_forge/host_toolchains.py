@@ -48,24 +48,19 @@ def ensure_rustup() -> Path:
     return rustup
 
 
-def rust_requirements_ready(
-    rustup: Path, channel: str, components: tuple[str, ...], targets: set[str]
-) -> bool:
-    def installed(group: str) -> tuple[str, ...]:
-        result = subprocess.run(
-            [rustup, group, "list", "--toolchain", channel, "--installed"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        return tuple(result.stdout.splitlines()) if result.returncode == 0 else ()
-
-    actual = installed("component")
-    required = ("rustc", "cargo", *components)
-    return all(
-        any(item == name or item.startswith(name + "-") for item in actual)
-        for name in required
-    ) and targets <= set(installed("target"))
+def list_rustup_installed(
+    rustup: Path, channel: str, group: str, *, check: bool = True
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        [rustup, group, "list", "--toolchain", channel, "--installed"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if check and result.returncode:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"Cannot list installed Rust {channel} {group}s: {detail}")
+    return result
 
 
 def ensure_rust_toolchain(forge_root: Path, project_root: Path) -> None:
@@ -85,24 +80,59 @@ def ensure_rust_toolchain(forge_root: Path, project_root: Path) -> None:
     channel = str(spec["channel"])
     rustup = ensure_rustup()
     components = tuple(spec["components"])
-    command = [
-        str(rustup),
-        "toolchain",
-        "install",
-        channel,
-        "--profile",
-        str(spec["profile"]),
-        "--no-self-update",
-        "--no-update",
-    ]
-    for component in components:
-        command.extend(("--component", component))
-    for target in sorted(targets):
-        command.extend(("--target", target))
-    if not rust_requirements_ready(rustup, channel, components, targets):
+    installed = list_rustup_installed(rustup, channel, "component", check=False)
+    if installed.returncode:
+        command = [
+            str(rustup),
+            "toolchain",
+            "install",
+            channel,
+            "--profile",
+            str(spec["profile"]),
+            "--no-self-update",
+            "--no-update",
+        ]
+        for component in components:
+            command.extend(("--component", component))
+        for target in sorted(targets):
+            command.extend(("--target", target))
         subprocess.run(command, check=True)
-        if not rust_requirements_ready(rustup, channel, components, targets):
-            raise RuntimeError(f"Incomplete Rust {channel} installation.")
+        installed = list_rustup_installed(rustup, channel, "component")
+
+    def missing(output: str) -> tuple[tuple[str, ...], list[str]]:
+        actual = output.splitlines()
+        missing_components = tuple(
+            name
+            for name in ("rustc", "cargo", "rust-std", *components)
+            if not any(item == name or item.startswith(name + "-") for item in actual)
+        )
+        installed_targets = (
+            list_rustup_installed(rustup, channel, "target").stdout.splitlines()
+            if targets
+            else ()
+        )
+        return missing_components, sorted(targets.difference(installed_targets))
+
+    missing_components, missing_targets = missing(installed.stdout)
+    if missing_components:
+        subprocess.run(
+            [rustup, "component", "add", "--toolchain", channel, *missing_components],
+            check=True,
+        )
+    if missing_targets:
+        subprocess.run(
+            [rustup, "target", "add", "--toolchain", channel, *missing_targets],
+            check=True,
+        )
+    if missing_components or missing_targets:
+        installed = list_rustup_installed(rustup, channel, "component")
+        missing_components, missing_targets = missing(installed.stdout)
+        if missing_components or missing_targets:
+            raise RuntimeError(
+                f"Incomplete Rust {channel} installation. "
+                f"Missing components: {', '.join(missing_components) or 'none'}. "
+                f"Missing targets: {', '.join(missing_targets) or 'none'}."
+            )
     for program in ("rustc", "cargo"):
         subprocess.run([rustup, "run", channel, program, "--version"], check=True)
     print(f"==> Rust {channel} ready for {project_root}")

@@ -3,7 +3,7 @@
 
 [[file:readme.org][返回文档首页]] | [[file:../en/rust_workspace.org][English Version]]
 
-在 Forge 工作区运行 =python3 common/prepare_debian.py --toolchain rust --rust-project ../zeta_cat=，按项目声明安装 Forge 批准的精确工具链、组件和目标。现有默认工具链及其它版本保留。
+在 Forge 工作区运行 =python3 common/prepare_debian.py --toolchain rust --rust-project ../zeta_cat=，按项目声明安装 Forge 批准的精确工具链、组件和目标。工具链已安装时，Forge 会补齐缺失的组件或目标并复查结果。现有默认工具链及其它版本保留。
 
 * 目标与归属
 

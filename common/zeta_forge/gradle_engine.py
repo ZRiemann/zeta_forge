@@ -8,10 +8,12 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Mapping
 
+from .android_toolchain import require_android_environment
 from .build_contract import Request
+from .build_invocation import invocation_snapshot
 from .build_log import log
 from .build_ops import remove_generated, validate_generated_path
-from .process import require_command, run_command
+from .process import run_command
 
 GRADLE_ACTIONS = ("doctor", "check", "build", "rebuild", "test", "clean")
 
@@ -50,13 +52,16 @@ class GradleEngine:
         wrapper = self.directory / "gradlew"
         if not wrapper.is_file() or not os.access(wrapper, os.X_OK):
             raise RuntimeError(f"Gradle wrapper is missing or not executable: {wrapper}")
-        require_command("java")
-        environment = self.environment(request)
-        sdk = environment.get("ANDROID_SDK_ROOT") or environment.get("ANDROID_HOME")
-        if not sdk or not Path(sdk).is_dir():
-            raise RuntimeError(
-                "Android SDK is missing; prepare the Android host environment separately"
-            )
+        self.checked_environment(request)
+
+    def checked_environment(self, request: Request) -> dict[str, str]:
+        def resolve() -> dict[str, str]:
+            toolchain = require_android_environment(self.directory, os.environ)
+            return dict(self.environment(request), **{
+                name: toolchain[name] for name in ("JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT")
+            })
+
+        return invocation_snapshot(self, resolve)
 
     def validate_cleanup(self) -> None:
         for path in (self.application / "build", self.application / ".cxx"):
@@ -105,13 +110,16 @@ class GradleEngine:
             "check": f"lint{variant}",
             "test": f"test{variant}UnitTest",
         }[request.action]
+        environment = self.checked_environment(request)
         run_command(
             [
                 self.directory / "gradlew",
                 "--no-daemon",
+                f"-Dorg.gradle.java.home={environment['JAVA_HOME']}",
+                "-Pandroid.builder.sdkDownload=false",
                 f"--max-workers={request.jobs}",
                 f":app:{task}",
             ],
             cwd=self.directory,
-            env=self.environment(request),
+            env=environment,
         )

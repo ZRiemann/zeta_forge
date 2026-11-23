@@ -650,9 +650,16 @@ class AdapterTests(unittest.TestCase):
                 (root / "android/app/build/outputs/apk/release/app.apk").read_bytes(), b"release"
             )
             self.assertFalse((root / "android/app/build/outputs/apk/debug").exists())
-            with mock.patch("zeta_forge.gradle_engine.run_command") as run:
+            toolchain = {"JAVA_HOME": "/test/jdk", "ANDROID_HOME": "/test/sdk", "ANDROID_SDK_ROOT": "/test/sdk"}
+            with (
+                mock.patch("zeta_forge.gradle_engine.require_android_environment", return_value=toolchain),
+                mock.patch("zeta_forge.gradle_engine.run_command") as run,
+            ):
                 engine.execute(request("test", "debug"), ("android",))
                 self.assertIn(":app:testDebugUnitTest", run.call_args.args[0])
+                self.assertIn("-Pandroid.builder.sdkDownload=false", run.call_args.args[0])
+                self.assertIn("-Dorg.gradle.java.home=/test/jdk", run.call_args.args[0])
+                self.assertEqual(run.call_args.kwargs["env"], toolchain)
                 engine.execute(request("build"), ("android",))
                 self.assertIn(":app:assembleRelease", run.call_args.args[0])
 

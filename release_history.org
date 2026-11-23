@@ -5,6 +5,19 @@
 
 * Release History
 
+** v1.27.0 - 2026-11-23T07:06:40Z
+:PROPERTIES:
+:CUSTOM_ID: v1.27.0
+:END:
+
+*** Changes
+- Prepare project-declared Android tools and share toolchain checks with Gradle doctor and build preflight.
+- Inherit proxy settings for host package installation.
+- Handle first-time Conan installation as normal progress and preserve the existing default profile.
+
+*** Validation
+- Checked staged whitespace. No additional tests or builds ran for this commit.
+
 ** v1.26.0 - 2026-11-23T02:24:11Z
 :PROPERTIES:
 :CUSTOM_ID: v1.26.0

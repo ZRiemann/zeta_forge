@@ -57,6 +57,14 @@ Forge =check= 配置并编译所选原生库。显式 =doctor rust-deps= 离线�
 宿主机准备仍使用 =common/prepare_debian.sh=，不属于构建动作。
 构建不会覆盖全局 Conan profile；应单独准备所选 Conan profile。
 
+在 Debian/Ubuntu x86-64 上，从 Forge 工作区执行
+=python3 common/prepare_debian.py --toolchain android --android-project ../zeta_cat/android=
+准备共享 Android 工具链。加 =--with-android-studio= 安装可选的 IDE 和用户启动器。
+阅读并接受条款后，非交互运行可用 =--accept-android-licenses=。
+Forge 与 Gradle 读取同一份项目配置。默认 SDK 路径为 =~/Android/Sdk=，
+不同项目所需的 SDK 平台、Build Tools 与 NDK 版本可并存。
+配置项和路径规则见 [[file:../../BUILD.org::*Android host preparation][Android 宿主机准备]]。
+
 #+begin_src sh
 ./zbuild.py list
 ./zbuild.py build nng --profile debug

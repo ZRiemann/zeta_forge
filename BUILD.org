@@ -90,6 +90,31 @@ build values, =build_log= for log rendering and =build_invocation= for engine
 dispatch. All selected engines pass preflight before optional preparation,
 and preparation must succeed for all selected engines before execution.
 
+** Android host preparation
+
+From Forge on Debian/Ubuntu x86-64, prepare the shared Android tools for a
+consumer project. For zeta_cat:
+
+#+begin_src sh
+python3 common/prepare_debian.py --toolchain android --android-project ../zeta_cat/android
+#+end_src
+
+Use =--with-android-studio= for the IDE and user launchers. After reviewing the
+Android SDK terms, use =--accept-android-licenses= to authorize non-interactive
+downloads and package license acceptance. Existing ready installations can
+be reused without this flag. Run as your login user. Only missing JDK
+installation uses apt and may require sudo.
+
+The Gradle project declares =zeta.android.jdkMajor=, =zeta.android.compileSdk=,
+=zeta.android.buildToolsVersion=, and optionally =zeta.android.ndkVersion= in
+=gradle.properties= as plain =key=value= lines. Use the same values in the
+Gradle Android configuration. Forge defaults to =~/Android/Sdk= and accepts
+=ANDROID_HOME=, =ANDROID_SDK_ROOT=, or Gradle =local.properties= with =sdk.dir=.
+Explicit SDK locations must agree. Requirements are installed side by side
+in a shared SDK root. If =JAVA_HOME= is set, it must point to the requested
+JDK major version. Toolchain preparation inherits the active proxy.
+=doctor= and the Gradle build preflight use the same read-only toolchain checks.
+
 * Phase 3 compatibility baseline
 
 - The supported Python surface includes =build_cli.{Product,Project,Request,Engine,cli,log}=,

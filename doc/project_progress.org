@@ -540,3 +540,23 @@ installer verified the official 0.17.0 archive, ran the executable, and
 reused it on a second invocation in an isolated directory. The focused
 Rust governance, host toolchain and Zig suites passed 36 tests. The
 downstream clean Ubuntu USB restore remains a zsa integration check.
+
+** Shared Android toolchain
+
+2026-11-23 development worktrees based on Forge =c7cd3e3=, zeta_cat =117fe32=
+and zsa =3b50b37=. Forge now prepares the shared Android tools and optional
+Studio from a project's Gradle properties. Gradle preflight consumes the same
+requirements. zeta_cat uses the Forge entry and zsa recovery reports it after
+completing the workstation setup.
+
+The 50 focused Forge Python tests passed, including isolated first preparation,
+reuse, package repair, side-by-side NDKs, license refusal, proxy forwarding and
+Studio launcher installation using fixture archives. The 62 targeted zsa tests
+passed, including interactive and non-interactive workstation setup without
+toolchain prompts. On Ubuntu 26.10 x86-64, Forge reused a copied SDK twice using
+OpenJDK 17.0.19. In an isolated zeta_cat checkout an empty SDK failed before
+Gradle with the preparation command. With SDK 36, Build Tools 36.0.0 and NDK
+28.2.13676358, =doctor android --profile debug= passed and Gradle 9.3.1 ran
+all 17 Debug JVM tests successfully with offline dependencies and fixture host
+assets. Live first installation from Google, Studio launch, full APK assembly
+and clean USB recovery remain unverified.

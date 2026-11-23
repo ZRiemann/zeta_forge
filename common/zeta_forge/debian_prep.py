@@ -9,6 +9,32 @@ from .config import RepoConfig
 from .process import run_command
 
 
+def _read_os_release() -> dict[str, str]:
+    os_release = Path("/etc/os-release")
+    if not os_release.is_file():
+        raise RuntimeError("Unsupported system: /etc/os-release not found")
+
+    values: dict[str, str] = {}
+    for raw_line in os_release.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        values[key] = raw_value.strip().strip('"')
+    return values
+
+
+def validate_debian_platform() -> None:
+    values = _read_os_release()
+    distribution_id = values.get("ID", "")
+    distribution_like = values.get("ID_LIKE", "")
+    like_parts = set(distribution_like.split())
+    if distribution_id not in {"debian", "ubuntu"} and "debian" not in like_parts:
+        raise RuntimeError("This script currently supports Debian-family distributions with apt")
+    if not shutil.which("apt-get"):
+        raise RuntimeError("Unsupported system: apt-get not found")
+
+
 class DebianPreparer:
     base_packages = [
         "ca-certificates",
@@ -57,34 +83,26 @@ class DebianPreparer:
         self.sudo_prefix = ["sudo"] if shutil.which("sudo") else []
         self.python_version = python_version
 
-    def _read_os_release(self) -> dict[str, str]:
-        os_release = Path("/etc/os-release")
-        if not os_release.is_file():
-            raise RuntimeError("Unsupported system: /etc/os-release not found")
+    def _run_apt(self, *args: str, noninteractive: bool = False) -> None:
+        env = dict(self.repo_config.env)
+        proxy_names = ("http_proxy", "https_proxy", "no_proxy")
+        for name in proxy_names:
+            value = env.get(name) or env.get(name.upper())
+            if value:
+                env[name] = value
+        if not env.get("https_proxy") and env.get("http_proxy"):
+            env["https_proxy"] = env["http_proxy"]
 
-        values: dict[str, str] = {}
-        for raw_line in os_release.read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, raw_value = line.split("=", 1)
-            values[key] = raw_value.strip().strip('"')
-        return values
-
-    def validate_platform(self) -> None:
-        values = self._read_os_release()
-        distribution_id = values.get("ID", "")
-        distribution_like = values.get("ID_LIKE", "")
-        like_parts = set(distribution_like.split())
-        if distribution_id not in {"debian", "ubuntu"} and "debian" not in like_parts:
-            raise RuntimeError("This script currently supports Debian-family distributions with apt")
-        if not shutil.which("apt-get"):
-            raise RuntimeError("Unsupported system: apt-get not found")
+        sudo_prefix = list(self.sudo_prefix)
+        active_proxy_names = [name for name in proxy_names if env.get(name)]
+        if sudo_prefix and active_proxy_names:
+            sudo_prefix.append(f"--preserve-env={','.join(active_proxy_names)}")
+        if noninteractive:
+            env["DEBIAN_FRONTEND"] = "noninteractive"
+        run_command([*sudo_prefix, "apt-get", *args], env=env)
 
     def apt_install(self, packages: list[str]) -> None:
-        env = dict(self.repo_config.env)
-        env["DEBIAN_FRONTEND"] = "noninteractive"
-        run_command([*self.sudo_prefix, "apt-get", "install", "-y", *packages], env=env)
+        self._run_apt("install", "-y", *packages, noninteractive=True)
 
     def ensure_user_local_bin_on_path(self) -> None:
         export_line = 'export PATH="$HOME/.local/bin:$PATH"'
@@ -124,12 +142,28 @@ class DebianPreparer:
         uv_cmd = Path.home() / ".local" / "bin" / "uv"
         conan_cmd = Path.home() / ".local" / "bin" / "conan"
 
-        run_command([uv_cmd, "tool", "uninstall", "conan"], env=self.repo_config.env, check=False)
         install_command = [uv_cmd, "tool", "install"]
         if self.python_version:
             run_command([uv_cmd, "python", "install", self.python_version], env=self.repo_config.env)
             install_command.extend(["--python", self.python_version])
         install_command.append("conan>=2,<3")
+
+        uninstall = run_command(
+            [uv_cmd, "tool", "uninstall", "conan", "--color", "never"],
+            env=self.repo_config.env,
+            check=False,
+            capture_output=True,
+        )
+        diagnostic = uninstall.stderr.strip()
+        if uninstall.returncode == 0:
+            sys.stdout.write(uninstall.stdout)
+            sys.stderr.write(uninstall.stderr)
+        elif uninstall.returncode == 2 and "error: `conan` is not installed" in diagnostic.splitlines():
+            print("==> No uv-managed Conan installation found. Installing Conan 2 for the first time.")
+        else:
+            message = diagnostic or uninstall.stdout.strip() or "no output from uv"
+            raise RuntimeError(f"uv could not uninstall Conan (exit {uninstall.returncode}): {message}")
+
         run_command(install_command, env=self.repo_config.env)
 
         if not conan_cmd.is_file():
@@ -141,9 +175,13 @@ class DebianPreparer:
         else:
             print(f"Using {version_result.stdout.strip()} with the active ZetaX/uv Python environment")
 
-        profile_check = run_command([conan_cmd, "profile", "path", "default"], env=self.repo_config.env, check=False)
-        if profile_check.returncode != 0:
-            run_command([conan_cmd, "profile", "detect", "--force"], env=self.repo_config.env, check=False)
+        conan_home = run_command([conan_cmd, "config", "home"], env=self.repo_config.env, capture_output=True)
+        default_profile = Path(conan_home.stdout.strip()) / "profiles" / "default"
+        if default_profile.is_file():
+            print(f"Using existing Conan default profile at {default_profile}")
+        else:
+            print("==> Creating the Conan default profile")
+            run_command([conan_cmd, "profile", "detect"], env=self.repo_config.env)
 
     def update_submodules(self) -> None:
         git_dir = self.forge_root / ".git"
@@ -171,9 +209,9 @@ Suggested next steps:
         )
 
     def run(self) -> None:
-        self.validate_platform()
+        validate_debian_platform()
         print("==> Updating apt package index")
-        run_command([*self.sudo_prefix, "apt-get", "update"], env=self.repo_config.env)
+        self._run_apt("update")
 
         print("==> Installing base command-line tools")
         self.apt_install(self.base_packages)

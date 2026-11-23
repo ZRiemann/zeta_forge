@@ -77,6 +77,17 @@ Public users can prepare the same host packages manually, then prepare the =zeta
 
 With no arguments, =./common/prepare_debian.sh= prepares native build dependencies, Conan and submodules. Pass =--python-version X.Y= only to select an explicit Conan Python runtime. Public users can run host preparation without zsa.
 
+The Forge script removes any existing uv-managed Conan installation before
+installing Conan 2. On a fresh host it reports that it is installing Conan for
+the first time. It keeps the existing =default= profile in the active Conan home
+and creates one from the local toolchain when needed.
+
+APT update and install inherit =http_proxy=, =https_proxy=, and =no_proxy= from
+the current shell. Uppercase variants work too. If no HTTPS proxy is set, APT
+uses the HTTP proxy for HTTPS as well. For example, run =proxy_on_zeta_cat=
+before the preparation script in a ZSA shell. APT still uses the host's
+configured package sources.
+
 The preparation script installs =libopenmpi-dev= and =openmpi-bin= because
 Forge enables HPX's MPI parcelport. Open MPI is the default system MPI
 implementation for this Debian/Ubuntu preparation path; its development

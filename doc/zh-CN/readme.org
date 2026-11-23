@@ -76,6 +76,15 @@ python3 ../zsa/util/zeta_ubuntu.py prepare --host
 
 无参数的 =./common/prepare_debian.sh= 准备原生构建依赖、Conan 和子模块。=--python-version X.Y= 可单独指定 Conan Python 版本。该命令支持独立于 zsa 运行。
 
+Forge 准备脚本先卸载 uv 管理的旧 Conan，再安装 Conan 2。全新主机上会提示
+正在首次安装。脚本保留当前 Conan 主目录中已有的 =default= profile，缺少时
+根据本机工具链生成。
+
+APT 更新索引和安装软件包时会继承当前终端的 =http_proxy=、=https_proxy= 和
+=no_proxy=，也支持大写变量。未单独设置 HTTPS 代理时，HTTPS 请求沿用 HTTP 代理。
+例如，在 ZSA 终端中可先运行 =proxy_on_zeta_cat= 再运行准备脚本。
+APT 仍使用宿主机配置的软件源。
+
 准备脚本安装 =libopenmpi-dev= 和 =openmpi-bin=，因为 Forge 启用了 HPX 的 MPI
 parcelport。Open MPI 是此 Debian/Ubuntu 准备流程默认使用的系统 MPI 实现；
 配置 HPX 前需要其开发头文件/库和编译器 wrapper。这些系统包只在显式执行环境

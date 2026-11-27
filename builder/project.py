@@ -107,7 +107,7 @@ def project(
          "rust-deps": RustDependencyAudit(load_repo_config(script_path)),
          "rust-updates": RustUpdates(load_repo_config(script_path))},
         tuple(registration.spec.name for registration in targets),
-        action_defaults={"test": ("build-tools",), "install": ()},
+        action_defaults={"test": ("build-tools",)},
         add_options=add_native_options,
         validate_request=partial(
             validate_options, conan_targets=frozenset(

@@ -14,9 +14,9 @@
 
 =build= 构建并将依赖包物化到项目内的 =build/staging/<profile>/<target>/=。
 只有 staging 完成后才记录成功，绝不发布到 =ZETA_INSTALL_PREFIX=。
-Folly 配置前会先暂存其所需的 gRPC package。=install= 要求显式指定目标名称，
-且同一 profile 已成功构建；只发布这些目标，不重新构建或运行 Conan。
-未显式选择安装的构建前置依赖只保留在 staging 中。
+Folly 配置前会先暂存其所需的 gRPC package。=build=、=rebuild= 和 =install=
+共用默认目标。=install= 要求所选目标在同一 profile 下均有有效的暂存产物，
+只发布这些产物。未选中安装的构建前置依赖只保留在 staging 中。
 CMake 和 pkg-config 元数据会调整为发布前缀。=install deps= 随 CMake 包文件一起
 发布 OpenSSL manifest。如果 staging 缺少该文件，请重新构建 =deps=。
 Forge 在发布前核验暂存产物清单及其外部引用。只有旧完成标记的目标需要重新构建一次。

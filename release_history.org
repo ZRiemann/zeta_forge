@@ -5,6 +5,19 @@
 
 * Release History
 
+** v1.28.0 - 2026-11-27T03:08:21Z
+:PROPERTIES:
+:CUSTOM_ID: v1.28.0
+:END:
+
+*** Changes
+- Stage the pinned zlib sources for gRPC in the profile build directory so CMake can generate its configuration header without modifying the source checkout. External and explicitly overridden sources are copied from the selected tree.
+- Use the same default targets for build, rebuild, and install. Installation requires valid staged artifacts for the selected profile.
+
+*** Validation
+- Added regression tests for zlib staging reuse and refresh, source overrides, and install defaults and prerequisites.
+- Checked staged whitespace. No tests or builds ran for this commit.
+
 ** v1.27.0 - 2026-11-23T07:06:40Z
 :PROPERTIES:
 :CUSTOM_ID: v1.27.0

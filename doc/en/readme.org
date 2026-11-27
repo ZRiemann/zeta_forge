@@ -120,8 +120,8 @@ You can invoke builds from the repository root through the unified dispatcher:
 
 =zbuild.py= uses the =z= from =zeta_forge= to represent the top-level workspace entry rather than a CMake-specific command.
 =zbuild.py= can be executed directly and routes commands to the corresponding workspace target entrypoints under =builder/=.
-The default sequence is =deps grpc hpx folly nng=. Build uses per-target local staging;
-only =install= publishes explicitly selected, previously built libraries. See [[file:build.org][the build contract]].
+=build=, =rebuild=, and =install= default to =deps grpc hpx folly nng=.
+=install= publishes previously built libraries from the selected profile. See [[file:build.org][the build contract]].
 Upstream tests/examples remain disabled; Forge's own test action runs tooling tests.
 
 * Source Layout

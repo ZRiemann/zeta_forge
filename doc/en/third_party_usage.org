@@ -148,6 +148,17 @@ gRPC adds =third_party/grpc-proto= at
 =ec30f589e2519d595688b9a42f88a91bdd6b733f=; Forge includes it in source
 preflight because reflection and channelz code generation require it.
 
+Before configuring gRPC, Forge exports its pinned zlib commit into
+=builder/grpc/build/<profile>/zlib-source=. With =ZETA_GRPC_SRC_DIR= or a
+third-party root outside the Forge checkout, Forge copies zlib from the
+selected source directory. The gRPC CMake build uses this copy to generate
+its zlib configuration header, keeping the original checkout clean. Forge
+reuses the copy until its source changes.
+
+An older gRPC build may have moved =zconf.h= to =zconf.h.included= in the
+original zlib checkout. If the renamed file matches the pinned header and
+=zconf.h= is absent, move it back before checking the workspace status.
+
 ** Compatibility and validation boundary
 
 - NNG's legacy CPM fallback also selects =2.0.0=. See

@@ -113,7 +113,8 @@ sudo apt-get install libopenmpi-dev openmpi-bin
 
 =zbuild.py= 中的 =z= 取自 =zeta_forge=，用于表达仓库顶层统一入口，而不是局限于 CMake 的 =c=。
 =zbuild.py= 可以直接执行，并分发到 =builder/= 下对应项目的工作区目标入口。
-默认按 =deps grpc hpx folly nng= 顺序构建。build 仅使用项目内 staging；install 只发布显式指定且同 profile 已成功构建的库，不会重复构建或调用 Conan。
+=build=、=rebuild= 和 =install= 默认使用 =deps grpc hpx folly nng=。
+=install= 发布所选 profile 下已构建的库。
 契约见 [[file:build.org][统一构建入口]]。上游测试尚未接入，Forge test 执行工具自身的 Python 测试。
 
 * 源码布局

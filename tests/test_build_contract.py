@@ -715,6 +715,7 @@ class ForgeEntrypointTests(unittest.TestCase):
             self.assertEqual(config.source_dir("ZETA_GRPC_SRC_DIR"), root / "custom-grpc")
             self.assertEqual(config.source_dir("ZETA_NNG_SRC_DIR"), root / "sources/nng")
             self.assertEqual(config.source_dir("ZETA_APP_SRC_DIR"), project / "src")
+            self.assertEqual(config.source_overrides, frozenset({"ZETA_GRPC_SRC_DIR"}))
             self.assertFalse(config.install_prefix.exists())
 
     def test_launcher_is_read_only_and_rejects_legacy_flags(self) -> None:

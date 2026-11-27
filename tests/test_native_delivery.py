@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "common"))
 
 from test_build_contract import request
-from zeta_forge.build_cli import Product, Project, cli
+from zeta_forge.build_cli import Product, Project, cli, select
 from zeta_forge.build_ops import destdir_path, relocate_installed_metadata
 from zeta_forge.cmake_builder import CMakeProjectBuilder, CommonBuildArgs
 from zeta_forge.cmake_engine import CMAKE_ACTIONS, CMakeEngine
@@ -65,6 +66,115 @@ class FixtureBuilder(CMakeProjectBuilder):
             f"-DCMAKE_BUILD_TYPE={self.args.build_type}",
             f"-DCMAKE_INSTALL_PREFIX={self.repo_config.install_prefix}",
         ]
+
+
+@unittest.skipUnless(
+    all(shutil.which(tool) for tool in ("git", "cmake", "ninja")),
+    "gRPC source staging fixture tools unavailable",
+)
+class GrpcZlibStagingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory(prefix="forge-zlib-source-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.grpc = self.root / "3rd/grpc"
+        for dependency in (
+            "abseil-cpp", "boringssl-with-bazel", "cares/cares", "grpc-proto", "protobuf", "re2", "zlib",
+        ):
+            (self.grpc / "third_party" / dependency).mkdir(parents=True)
+        self.zlib = self.grpc / "third_party/zlib"
+        self.git(self.grpc, "init", "-q")
+        self.git(self.zlib, "init", "-q")
+        (self.grpc / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.20)\n"
+            "project(grpc_fixture NONE)\n"
+            "add_subdirectory(\"${ZLIB_ROOT_DIR}\" third_party/zlib)\n",
+            encoding="utf-8",
+        )
+        (self.zlib / "CMakeLists.txt").write_text(
+            "if(RENAME_ZCONF AND EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/zconf.h\")\n"
+            "  file(RENAME \"${CMAKE_CURRENT_SOURCE_DIR}/zconf.h\" "
+            "\"${CMAKE_CURRENT_SOURCE_DIR}/zconf.h.included\")\n"
+            "endif()\n"
+            "configure_file(zconf.h.cmakein zconf.h COPYONLY)\n",
+            encoding="utf-8",
+        )
+        (self.zlib / "zconf.h").write_text("source header\n", encoding="utf-8")
+        (self.zlib / "zconf.h.cmakein").write_text("first pin\n", encoding="utf-8")
+        self.first_pin = self.commit(self.zlib)
+        self.git(self.grpc, "add", "CMakeLists.txt")
+        self.record_pin(self.first_pin)
+
+    def git(self, repo: Path, *args: str) -> str:
+        result = subprocess.run(
+            [
+                "git", "-C", str(repo), "-c", "user.name=Forge Tests",
+                "-c", "user.email=forge@example.test", "-c", "commit.gpgsign=false",
+                "-c", "core.hooksPath=/dev/null", *args,
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        return result.stdout.strip()
+
+    def commit(self, repo: Path) -> str:
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-qm", "Stage fixture source")
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def record_pin(self, commit: str) -> None:
+        self.git(self.grpc, "update-index", "--add", "--cacheinfo", f"160000,{commit},third_party/zlib")
+        self.git(self.grpc, "commit", "-qm", "Record zlib submodule")
+
+    def builder(self, *, override: bool = False) -> GrpcBuilder:
+        config = ForgeEngine(ROOT / "zbuild.py").config
+        config = replace(
+            config, forge_root=self.root, install_prefix=self.root / "install",
+            source_dirs={**config.source_dirs, "ZETA_GRPC_SRC_DIR": self.grpc},
+            source_overrides=frozenset({"ZETA_GRPC_SRC_DIR"}) if override else frozenset(),
+        )
+        return GrpcBuilder(
+            script_path=self.root / "builder/grpc/project.py", repo_config=config, args=CommonBuildArgs("Release"),
+        )
+
+    def test_pinned_source_is_reused_and_refreshed_when_gitlink_changes(self) -> None:
+        builder = self.builder()
+        builder.prepare()
+        renamed = builder.zlib_stage / "zconf.h.included"
+        generated = builder.build_dir / "third_party/zlib/zconf.h"
+        self.assertTrue(renamed.is_file())
+        self.assertEqual(generated.read_text(), "first pin\n")
+        self.assertEqual(self.git(self.zlib, "status", "--porcelain"), "")
+        stamp = builder.configure_stamp.stat().st_mtime_ns
+        staged_stamp = builder.zlib_stage_stamp.stat().st_mtime_ns
+        builder.prepare()
+        self.assertEqual(builder.configure_stamp.stat().st_mtime_ns, stamp)
+        self.assertEqual(builder.zlib_stage_stamp.stat().st_mtime_ns, staged_stamp)
+
+        (self.zlib / "zconf.h.cmakein").write_text("second pin\n", encoding="utf-8")
+        second_pin = self.commit(self.zlib)
+        self.git(self.zlib, "checkout", "--detach", self.first_pin)
+        self.record_pin(second_pin)
+        builder.prepare()
+
+        self.assertEqual(self.git(self.zlib, "rev-parse", "HEAD"), self.first_pin)
+        self.assertEqual(self.git(self.zlib, "status", "--porcelain"), "")
+        self.assertGreater(builder.configure_stamp.stat().st_mtime_ns, stamp)
+        self.assertEqual(generated.read_text(), "second pin\n")
+
+    def test_explicit_source_override_preserves_uncommitted_source_edits(self) -> None:
+        builder = self.builder(override=True)
+        template = self.zlib / "zconf.h.cmakein"
+        template.write_text("override\n", encoding="utf-8")
+        builder.prepare()
+        generated = builder.build_dir / "third_party/zlib/zconf.h"
+        self.assertEqual(generated.read_text(), "override\n")
+        self.assertFalse((builder.zlib_stage / ".git").exists())
+
+        template.write_text("revised override\n", encoding="utf-8")
+        builder.prepare()
+        self.assertEqual(generated.read_text(), "revised override\n")
+        self.assertTrue((self.zlib / "zconf.h").is_file())
+        self.assertEqual(self.git(self.zlib, "status", "--porcelain"), "M zconf.h.cmakein")
 
 
 class NativeDeliveryTests(unittest.TestCase):
@@ -171,8 +281,20 @@ class NativeDeliveryTests(unittest.TestCase):
                 engine.execute(request("install"), ("folly",))
             self.assertTrue((engine.config.install_prefix / "old.a").is_file())
 
-    def test_forge_install_requires_explicit_successful_builds(self) -> None:
-        self.assertEqual(cli(forge_project(ROOT / "zbuild.py"), ["install"]), 2)
+    def test_forge_build_rebuild_and_install_share_default_targets(self) -> None:
+        project = forge_project(ROOT / "zbuild.py")
+        for action in ("build", "rebuild", "install"):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    tuple(product.name for product in select(project, action, ())),
+                    ("deps", "grpc", "hpx", "folly", "nng"),
+                )
+                self.assertEqual(
+                    tuple(product.name for product in select(project, action, ("nng",))),
+                    ("nng",),
+                )
+
+    def test_forge_install_requires_successful_builds(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zbuild-install-") as directory:
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)

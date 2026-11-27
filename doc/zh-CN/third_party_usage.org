@@ -137,6 +137,15 @@ gRPC 新增 =third_party/grpc-proto=，固定在
 =ec30f589e2519d595688b9a42f88a91bdd6b733f=；反射与 channelz 代码生成
 依赖它，因此 Forge 将其加入源码预检。
 
+Forge 在配置 gRPC 前，将固定提交的 zlib 源码导出到
+=builder/grpc/build/<profile>/zlib-source=。显式设置 =ZETA_GRPC_SRC_DIR=
+或使用 Forge 检出外的第三方根目录时，从所选目录复制 zlib。gRPC 使用
+这份副本生成 zlib 配置头，保持原始检出干净。源码输入发生变化时刷新副本。
+
+旧版 gRPC 构建可能已在原始 zlib 检出中将 =zconf.h= 改名为
+=zconf.h.included=。若改名后的内容与固定提交中的头文件相同，且
+=zconf.h= 不存在，检查工作区状态前可将其移回原名。
+
 ** 兼容性与验证边界
 
 - NNG 的历史 CPM fallback 同步为 =2.0.0=。RC1 到正式版的变化、已有

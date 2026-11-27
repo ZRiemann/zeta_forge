@@ -77,6 +77,7 @@ class RepoConfig:
     cxx_standard: str
     env: dict[str, str]
     source_dirs: dict[str, Path]
+    source_overrides: frozenset[str] = frozenset()
 
     def source_dir(self, env_name: str) -> Path:
         return self.source_dirs[env_name]
@@ -103,6 +104,10 @@ def load_repo_config(script_path: Path, *, project_source_defaults: dict[str, Pa
     install_prefix = _expand_path(install_prefix_raw)
     env["ZETA_INSTALL_PREFIX"] = str(install_prefix)
 
+    source_overrides = frozenset(
+        name for name in (*THIRD_SOURCE_ENV_TO_SUBDIR, *(project_source_defaults or {}))
+        if env.get(name)
+    )
     source_dirs: dict[str, Path] = {}
     for env_name, subdir in THIRD_SOURCE_ENV_TO_SUBDIR.items():
         raw_value = env.get(env_name)
@@ -132,4 +137,5 @@ def load_repo_config(script_path: Path, *, project_source_defaults: dict[str, Pa
         cxx_standard=env["ZETA_CXX_STANDARD"],
         env=env,
         source_dirs=source_dirs,
+        source_overrides=source_overrides,
     )

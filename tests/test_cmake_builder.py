@@ -35,6 +35,9 @@ class CMakeBuilderTests(unittest.TestCase):
                 "protobuf", "re2", "zlib",
             ):
                 (builder.source_dir / "third_party" / relative).mkdir(parents=True)
+            (builder.source_dir / "third_party/zlib/CMakeLists.txt").write_text(
+                "project(zlib_fixture NONE)\n", encoding="utf-8",
+            )
             with (
                 mock.patch("zeta_forge.cmake_builder.run_command"),
                 mock.patch.object(builder, "run_conan", side_effect=AssertionError("Conan invoked")),

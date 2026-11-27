@@ -13,9 +13,10 @@ Old flag-only, stack-first and alias syntax is invalid.
 =build= builds and materializes dependency packages in project-local
 =build/staging/<profile>/<target>/=. It records success only after staging completes
 and never publishes into =ZETA_INSTALL_PREFIX=. Folly's required gRPC packages are
-staged before configuring Folly. =install= requires explicit target names and a
-successful build of the same profile; it publishes only those targets without
-rebuilding or rerunning Conan. Build prerequisites not explicitly selected for
+staged before configuring Folly. =build=, =rebuild= and =install= share the same
+default targets. =install= requires a valid staged build of every selected target
+for the same profile and publishes them without rebuilding or rerunning Conan.
+Build prerequisites not selected for
 installation remain staged only. CMake and pkg-config metadata are adjusted to
 the publication prefix. =install deps= publishes the OpenSSL manifest with its
 CMake package files. Rebuild =deps= if its stage lacks the manifest.

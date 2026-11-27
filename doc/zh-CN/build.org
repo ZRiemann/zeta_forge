@@ -14,7 +14,11 @@
 
 =build= 构建并将依赖包物化到项目内的 =build/staging/<profile>/<target>/=。
 只有 staging 完成后才记录成功，绝不发布到 =ZETA_INSTALL_PREFIX=。
-Folly 配置前会先暂存其所需的 gRPC package。=build=、=rebuild= 和 =install=
+Forge 先暂存 =deps=，再构建 gRPC、HPX 和 Folly。
+同一 profile 的 =deps= 提供 Conan zlib 和 OpenSSL 静态库。Forge 在构建
+Conan 消费方时校验包身份，并在发布时校验 =deps= 的构建记录。NNG 当前关闭
+TLS，后续启用时应使用 Forge 的 OpenSSL。新增使用这两种库的交付目标时，
+声明 =deps= 前置依赖并消费 Forge 选定的包。=build=、=rebuild= 和 =install=
 共用默认目标。=install= 要求所选目标在同一 profile 下均有有效的暂存产物，
 只发布这些产物。未选中安装的构建前置依赖只保留在 staging 中。
 CMake 和 pkg-config 元数据会调整为发布前缀。=install deps= 随 CMake 包文件一起
@@ -22,7 +26,10 @@ CMake 和 pkg-config 元数据会调整为发布前缀。=install deps= 随 CMak
 Forge 在发布前核验暂存产物清单及其外部引用。只有旧完成标记的目标需要重新构建一次。
 原构建目录移除后，仍可从 stage 发布。Forge 在 =<prefix>/share/zeta_forge/native/=
 记录文件归属并恢复中断的发布。旧安装文件冲突时，首次安装请使用新前缀。
-发布 Folly 需要先发布或同时发布与其构建记录匹配的 gRPC。
+发布 gRPC、HPX 和 Folly 需要匹配的 =deps=。
+迁移已有安装时运行 =./zbuild.py build grpc hpx folly --profile release=，再运行
+=./zbuild.py install deps grpc hpx folly --profile release=。缺少依赖记录的
+旧暂存产物需要重新构建。
 发布 HPX 时会从安装后的 CMake 配置中去除 HPX 和随包安装的 Stdexec 的构建目录设置。
 =clean/rebuild= 仅影响一个 profile 下指定的原生构建目录及目标 staging，
 不影响安装内容或共享 Conan/Cargo 缓存。=rebuild= 随后重建所选产物及必要依赖。
@@ -30,6 +37,9 @@ Forge 在发布前核验暂存产物清单及其外部引用。只有旧完成�
 原生构建的 =-j= 并行度同时适用于 CMake 和 Conan 包构建。
 原生依赖策略由 =common/zeta_forge/conan_policy.py= 管理。Forge 为 deps、HPX
 和 Folly 一同生成配方与策略快照，请通过 =zbuild.py= 准备。
+HPX 默认使用 Asio =1.38.2=、hwloc =2.15.0= 和 jemalloc =5.4.0=。
+共享 =deps= 默认包含 SQLite =3.54.1= 和 GoogleTest =1.18.0=。
+Conan 的 =spdlog/1.17.0= 配方要求 =fmt/12.1.0=。
 这些目标将 Conan 锁文件和解析记录保留在 =build/conan-state/<目标>/<profile>/=。
 =rebuild= 保留锁文件，并用它重新生成缺失或变更的输出。可在 =build=、=check=
 或 =rebuild= 中使用 =--refresh-conan-lock=，为选定的 Conan 目标重新解析锁文件。
@@ -38,6 +48,7 @@ Forge 在发布前核验暂存产物清单及其外部引用。只有旧完成�
 对于 Boost 1.91.0，=deps=、=hpx= 和 =folly= 使用基于固定 Conan Center 修订版的
 Forge 配方。Forge 在解析依赖前将补丁后的配方导出到本机 Conan 缓存。
 Boost.Cobalt TLS 使用 =ZETA_OPENSSL_VERSION= 选定的 Conan OpenSSL（默认 =3.6.2=）。
+共享 zlib 使用 =ZETA_ZLIB_VERSION=（默认 =1.4=）。
 生成的 =Boost::cobalt_io_ssl= 目标传递 Cobalt I/O 和 OpenSSL 链接依赖。
 =ZETA_BOOST_VERSION= 选用其他版本时使用对应的上游配方。
 

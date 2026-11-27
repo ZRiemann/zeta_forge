@@ -58,7 +58,6 @@ class NativeTarget:
     spec: TargetSpec
     builder: Callable[..., NativeBuilder]
     stage: Callable[[NativeBuilder, NativePlan, Path, Path], tuple[Path, Path, Path | None]] = stage_source
-    staged_environment: tuple[tuple[str, str], ...] = ()
     description: str = "Native library"
 
 
@@ -114,16 +113,19 @@ class NativeEngine:
         registration = self.registrations[name]
         builder = self.builder(request, name)
         stage.parent.mkdir(parents=True, exist_ok=True)
-        dependencies = {
-            prerequisite: self.require_built(request, prerequisite)["artifact_id"]
+        prerequisite_receipts = {
+            prerequisite: self.require_built(request, prerequisite)
             for prerequisite in registration.spec.prerequisites
         }
+        dependencies = {name: receipt["artifact_id"] for name, receipt in prerequisite_receipts.items()}
         with tempfile.TemporaryDirectory(dir=stage.parent, prefix=f".{name}-") as directory:
             work = Path(directory)
             candidate, source, rapidjson = registration.stage(builder, plan, stage, work)
             conan = native_artifacts.conan_identity(
                 self.config.forge_root, name, plan.profile, builder.conan_root
             ) if name in plan.conan_scope else None
+            if conan:
+                native_artifacts.verify_shared_tls(name, plan.profile, conan["graph"], prerequisite_receipts.get("deps"))
             references = native_artifacts.external_references(
                 candidate, name, plan.native_profile, conan, rapidjson
             )
@@ -141,8 +143,8 @@ class NativeEngine:
         prefix = self.staging(request, name)
         environment = dict(self.config.env, ZETA_INSTALL_PREFIX=str(prefix))
         registration = self.registrations[name]
-        for key, dependency in registration.staged_environment:
-            environment[key] = str(self.staging(request, dependency))
+        if "deps" in registration.spec.prerequisites:
+            environment["ZETA_DEPS_STAGE"] = str(self.staging(request, "deps"))
         config = replace(self.config, install_prefix=prefix, env=environment)
         return registration.builder(
             script_path=self.root / "builder" / name / "project.py",
@@ -192,6 +194,10 @@ class NativeEngine:
                 native_publish.publish(
                     plan.install_prefix, plan.root,
                     tuple((name, plan.profile, plan.staging(name)) for name in plan.publish_scope),
+                    required_dependencies={
+                        name: self.registrations[name].spec.prerequisites
+                        for name in plan.publish_scope
+                    },
                 )
             return
         with self.stage_locks(plan.profile, (*plan.clean_scope, *plan.build_scope)):

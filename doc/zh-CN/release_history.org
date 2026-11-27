@@ -5,6 +5,20 @@
 
 * 发布历史
 
+** v1.29.0 - 2026-11-27T06:09:41Z
+:PROPERTIES:
+:CUSTOM_ID: v1.29.0
+:END:
+
+*** 变更
+- gRPC、HPX 和 Folly 共用对应 profile 的 Conan zlib 和 OpenSSL 包。Folly 的暂存前置依赖由 gRPC 改为共享 deps。
+- 原生构建凭据记录依赖标识，发布消费者时要求已发布匹配的 deps。旧暂存产物需重新构建后再发布。
+- 更新 gRPC、HPX、Folly 和 NNG 的源码版本及 Conan 依赖默认版本。
+
+*** 验证
+- 已检查暂存差异的空白格式。此前的 Release 配置和 Forge 测试结果（含 Zig 测试失败）见 [[file:../project_progress.org::*Native dependency refresh (2026-11-27)][项目进展]]。
+- 本次提交未运行测试或构建。原生库的完整构建、暂存和发布验收仍待完成。
+
 ** v1.28.0 - 2026-11-27T03:08:21Z
 :PROPERTIES:
 :CUSTOM_ID: v1.28.0

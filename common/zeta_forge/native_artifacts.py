@@ -9,12 +9,43 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from .conan_openssl import MANIFEST_NAME, validate_openssl_package
+from .conan_policy import SHARED_TLS_PACKAGES
 from .conan_state import active_generation
 from .process import run_command
 from .state_io import digest_json, file_digest, read_json, write_json
 
 RECEIPT_NAME = ".zeta-build-complete.json"
 RECEIPT_SCHEMA = 1
+
+
+def verify_shared_tls(
+    target: str, profile: str, graph: list[dict], deps: dict | None
+) -> None:
+    """Require consumers to use the same Conan host binaries as the deps stage."""
+    def identities(nodes: list[dict]) -> dict[str, tuple[str, ...]]:
+        result = {}
+        for node in nodes:
+            name = node["ref"].split("/", 1)[0]
+            if node["context"] == "host" and name in SHARED_TLS_PACKAGES:
+                identity = tuple(
+                    node.get(field, "") for field in
+                    ("ref", "package_id", "package_revision", "package_folder")
+                )
+                if name in result and result[name] != identity:
+                    raise RuntimeError(f"Multiple Conan host packages for {name}")
+                result[name] = identity
+        return result
+
+    consumers = identities(graph)
+    if not consumers or target == "deps":
+        return
+    canonical = identities(((deps or {}).get("conan") or {}).get("graph", []))
+    for package, identity in consumers.items():
+        if not all(identity) or canonical.get(package) != identity:
+            raise RuntimeError(
+                f"{target} uses a different Conan {package} than Forge deps ({profile}); "
+                f"resolve and rebuild both with the same Forge dependency policy"
+            )
 
 
 def relative_link_target(relative: str, target: str) -> PurePosixPath:

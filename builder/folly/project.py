@@ -25,10 +25,10 @@ class FollyBuilder(ForgeConanProjectBuilder):
         return [
             *self.configure_arguments(suppress_dev_warnings=True),
             f"-DCMAKE_TOOLCHAIN_FILE={self.conan_toolchain_file}",
-            f"-DCMAKE_PREFIX_PATH={install_prefix};{self.repo_config.env.get('ZETA_GRPC_STAGE', install_prefix)}",
+            f"-DCMAKE_PREFIX_PATH={install_prefix}",
             f"-DCMAKE_INSTALL_PREFIX={install_prefix}",
             f"-DCMAKE_CXX_STANDARD={self.repo_config.cxx_standard}",
-            f"-DZLIB_ROOT={self.repo_config.env.get('ZETA_GRPC_STAGE', install_prefix)}",
+            "-UZLIB_ROOT",  # Clear the legacy gRPC zlib path in existing CMake caches.
             "-DBUILD_SHARED_LIBS=OFF",
             "-DBOOST_LINK_STATIC=ON",
             "-DBUILD_TESTS=OFF",

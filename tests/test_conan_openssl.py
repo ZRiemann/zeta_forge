@@ -47,7 +47,18 @@ class ConanOpensslTests(unittest.TestCase):
             generators = root / "generators"
             generators.mkdir()
             (generators / "OpenSSL-release-x86_64-data.cmake").write_text(
-                f'set(openssl_PACKAGE_FOLDER_RELEASE "{package_dir}")\n', encoding="utf-8"
+                f'set(openssl_PACKAGE_FOLDER_RELEASE "{package_dir}")\n'
+                'set(openssl_SYSTEM_LIBS_RELEASE dl pthread)\n'
+                'set(openssl_OpenSSL_Crypto_DEPENDENCIES_RELEASE ZLIB::ZLIB)\n',
+                encoding="utf-8",
+            )
+            (package_dir / "lib/libz.a").touch()
+            (generators / "ZLIB-release-x86_64-data.cmake").write_text(
+                f'set(zlib_PACKAGE_FOLDER_RELEASE "{package_dir}")\n'
+                'set(zlib_SYSTEM_LIBS_RELEASE )\n', encoding="utf-8",
+            )
+            (generators / "ZLIBConfigVersion.cmake").write_text(
+                'set(PACKAGE_VERSION "1.4")\n', encoding="utf-8",
             )
             (generators / "OpenSSLConfigVersion.cmake").write_text(
                 'set(PACKAGE_VERSION "3.6.2")\n', encoding="utf-8"
@@ -78,6 +89,12 @@ class ConanOpensslTests(unittest.TestCase):
             ))
             publish(root / "published", root, (("deps", "release", stage),))
             self.assertEqual(read_openssl_manifest(root / "published"), package_dir)
+            pkgconfig = root / "published/lib/pkgconfig"
+            self.assertIn(
+                "Requires.private: zeta-forge-zlib-release",
+                (pkgconfig / "zeta-forge-openssl-release.pc").read_text(),
+            )
+            self.assertIn(str(package_dir / "lib/libz.a"), (pkgconfig / "zeta-forge-zlib-release.pc").read_text())
 
     def test_missing_manifest_and_library_fail(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

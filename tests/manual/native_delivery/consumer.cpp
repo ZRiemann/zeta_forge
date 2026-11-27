@@ -18,10 +18,22 @@ int main()
 }
 #elif defined(FORGE_PROBE_GRPC)
 #include <grpcpp/security/credentials.h>
+#include <openssl/ssl.h>
+#include <zlib.h>
+
+#include <array>
+#include <memory>
 
 int main()
 {
-    return grpc::InsecureChannelCredentials() ? 0 : 1;
+    std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context{SSL_CTX_new(TLS_method()), SSL_CTX_free};
+    auto credentials = grpc::SslCredentials({});
+    constexpr std::array<Bytef, 4> input{1, 2, 3, 4};
+    std::array<Bytef, 64> compressed{};
+    auto size = static_cast<uLongf>(compressed.size());
+    return context && credentials
+            && compress(compressed.data(), &size, input.data(), input.size()) == Z_OK
+        ? 0 : 1;
 }
 #elif defined(FORGE_PROBE_HPX)
 #include <hpx/version.hpp>

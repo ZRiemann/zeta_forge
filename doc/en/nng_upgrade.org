@@ -3,9 +3,17 @@
 
 [[file:readme.org][Back to Documentation]] | [[file:../zh-CN/nng_upgrade.org][Chinese Version]]
 
-* Current main snapshot: 2026-10-30
+* Current main snapshot (2026-11-27)
 
-The submodule now pins =main= at =5a0634a1ccd5f29989b7d25132e2be952af995a1=
+Forge pins =caf6f9f0b220a8e182875707db3fd05142d913ea= (2.2.0-dev). The
+update fixes cloning long or path-only URLs and Windows AF_UNIX detection.
+The four endpoint uint64 functions still have declarations without definitions.
+=nng_dialer_get_addr= remains removed. For verification and the rebuild status,
+see [[file:../project_progress.org::*Native dependency refresh (2026-11-27)][the upgrade record]].
+
+* Previous main snapshot (2026-10-30)
+
+The previous =main= pin was =5a0634a1ccd5f29989b7d25132e2be952af995a1=
 (2.2.0-dev), after the v2.0.0 release described below. The legacy CPM fallback
 remains at v2.0.0 and is not equivalent to the managed source. Check the commit
 with =git rev-parse HEAD=; an exact release tag is not expected.

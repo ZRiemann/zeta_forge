@@ -83,8 +83,8 @@ A typical build proceeds as follows:
 6. CMake configure writes the build stamp.
 7. CMake build produces outputs; the explicit =install= action runs CMake install.
 
-The default order is =deps grpc hpx folly nng=; Folly consumes gRPC dependencies
-from project-local staging.
+The default order is =deps grpc hpx folly nng=. gRPC, HPX, and Folly use
+the shared Conan zlib and OpenSSL packages from the profile's =deps= stage.
 
 * Shared Library Modules
 

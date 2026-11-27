@@ -13,8 +13,7 @@ function(forge_consumer name dependency)
     add_test(NAME ${name}-consumer COMMAND ${name}-consumer)
 endfunction()
 
-# Resolve Conan OpenSSL before Boost, since the gRPC stage also ships a
-# BoringSSL config under the OpenSSL package name.
+# Load the Forge OpenSSL package before configuring the Boost consumer.
 find_file(_forge_openssl_config OpenSSLConfig.cmake
     PATHS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES lib/cmake/zeta_deps/Release
     NO_DEFAULT_PATH NO_CACHE REQUIRED)
@@ -38,6 +37,7 @@ if(FORGE_FULL_NATIVE)
     find_package(LibLZMA CONFIG REQUIRED)
     find_package(folly CONFIG REQUIRED)
     forge_consumer(grpc gRPC::grpc++)
+    target_link_libraries(grpc-consumer PRIVATE ZLIB::ZLIB OpenSSL::SSL)
     forge_consumer(hpx HPX::hpx)
     forge_consumer(folly Folly::folly)
 endif()

@@ -32,11 +32,14 @@ NATIVE_TARGETS = (
         TargetSpec("deps", uses_conan=True), DepsBuilder, stage_conan_packages,
         description="Shared dependency environment",
     ),
-    NativeTarget(TargetSpec("grpc"), GrpcBuilder),
-    NativeTarget(TargetSpec("hpx", uses_conan=True), HpxBuilder),
     NativeTarget(
-        TargetSpec("folly", prerequisites=("grpc",), uses_conan=True), FollyBuilder,
-        staged_environment=(("ZETA_GRPC_STAGE", "grpc"),),
+        TargetSpec("grpc", prerequisites=("deps",)), GrpcBuilder,
+    ),
+    NativeTarget(
+        TargetSpec("hpx", prerequisites=("deps",), uses_conan=True), HpxBuilder,
+    ),
+    NativeTarget(
+        TargetSpec("folly", prerequisites=("deps",), uses_conan=True), FollyBuilder,
     ),
     NativeTarget(TargetSpec("nng"), NngBuilder),
 )
@@ -74,13 +77,12 @@ def add_native_options(parser: argparse.ArgumentParser) -> None:
 
 
 def validate_options(
-    request: Request, selected: tuple[Product, ...], *, conan_targets: frozenset[str],
+    request: Request, selected: tuple[Product, ...], *, engine: NativeEngine,
 ) -> None:
     if not NativeOptions.from_request(request).refresh_conan_lock:
         return
-    if request.action not in BUILD_ACTIONS or not any(
-        product.name in conan_targets for product in selected
-    ):
+    native_names = tuple(product.name for product in selected if product.engine == "native")
+    if request.action not in BUILD_ACTIONS or not engine.plan(request, native_names).conan_scope:
         raise ValueError("--refresh-conan-lock requires build, check or rebuild with a Conan target")
 
 
@@ -109,9 +111,5 @@ def project(
         tuple(registration.spec.name for registration in targets),
         action_defaults={"test": ("build-tools",)},
         add_options=add_native_options,
-        validate_request=partial(
-            validate_options, conan_targets=frozenset(
-                target.spec.name for target in targets if target.spec.uses_conan
-            ),
-        ),
+        validate_request=partial(validate_options, engine=engine),
     )

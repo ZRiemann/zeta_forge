@@ -21,42 +21,6 @@ from builder.project import ForgeEngine
 
 
 class CMakeBuilderTests(unittest.TestCase):
-    def test_grpc_prepares_without_conan_and_fills_only_missing_boringssl_archives(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            engine = ForgeEngine(ROOT / "zbuild.py")
-            engine.root = root
-            engine.config = replace(engine.config, source_dirs={
-                **engine.config.source_dirs, "ZETA_GRPC_SRC_DIR": root / "grpc",
-            })
-            builder = engine.builder(request("build"), "grpc")
-            for relative in (
-                "abseil-cpp", "boringssl-with-bazel", "cares/cares", "grpc-proto",
-                "protobuf", "re2", "zlib",
-            ):
-                (builder.source_dir / "third_party" / relative).mkdir(parents=True)
-            (builder.source_dir / "third_party/zlib/CMakeLists.txt").write_text(
-                "project(zlib_fixture NONE)\n", encoding="utf-8",
-            )
-            with (
-                mock.patch("zeta_forge.cmake_builder.run_command"),
-                mock.patch.object(builder, "run_conan", side_effect=AssertionError("Conan invoked")),
-            ):
-                builder.prepare()
-            self.assertFalse(builder.conan_stamp.exists())
-
-            headers = builder.source_dir / "third_party/boringssl-with-bazel/src/include/openssl"
-            headers.mkdir(parents=True)
-            (headers / "fixture.h").write_text("fixture")
-            (builder.build_dir / "libcrypto.a").write_bytes(b"fallback")
-            prefix = root / "install"
-            (prefix / "lib").mkdir(parents=True)
-            (prefix / "lib/libssl.a").write_bytes(b"installed")
-            builder.install_boringssl_fallback(prefix)
-            self.assertEqual((prefix / "lib/libssl.a").read_bytes(), b"installed")
-            self.assertEqual((prefix / "lib/libcrypto.a").read_bytes(), b"fallback")
-            self.assertTrue((prefix / "include/openssl/fixture.h").is_file())
-
     def test_external_builder_hooks_keep_order_and_install_components(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -111,12 +75,16 @@ class CMakeBuilderTests(unittest.TestCase):
                         ])
                         prefix = engine.staging(req, name)
                         install = f"-DCMAKE_INSTALL_PREFIX={prefix}"
+                        if name in ("grpc", "folly"):
+                            self.assertEqual(
+                                builder.repo_config.env["ZETA_DEPS_STAGE"],
+                                str(engine.staging(req, "deps")),
+                            )
                         if name == "folly":
-                            grpc = engine.staging(req, "grpc")
                             self.assertEqual(args[9:14], [
                                 f"-DCMAKE_TOOLCHAIN_FILE={builder.conan_toolchain_file}",
-                                f"-DCMAKE_PREFIX_PATH={prefix};{grpc}", install,
-                                "-DCMAKE_CXX_STANDARD=23", f"-DZLIB_ROOT={grpc}",
+                                f"-DCMAKE_PREFIX_PATH={prefix}", install,
+                                "-DCMAKE_CXX_STANDARD=23", "-UZLIB_ROOT",
                             ])
                         else:
                             self.assertEqual(args[9:12], [

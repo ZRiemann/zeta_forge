@@ -9,44 +9,48 @@ MANAGED_BOOST_VERSION = "1.91.0"
 VERSION_OVERRIDES = {
     "boost": ("ZETA_BOOST_VERSION", MANAGED_BOOST_VERSION),
     "openssl": ("ZETA_OPENSSL_VERSION", "3.6.2"),
-    "jemalloc": ("ZETA_JEMALLOC_VERSION", "5.3.0"),
+    "zlib": ("ZETA_ZLIB_VERSION", "1.4"),
+    "jemalloc": ("ZETA_JEMALLOC_VERSION", "5.4.0"),
     "fmt": ("ZETA_FMT_VERSION", "12.1.0"),
     "spdlog": ("ZETA_SPDLOG_VERSION", "1.17.0"),
-    "sqlite3": ("ZETA_SQLITE_VERSION", "3.53.3"),
+    "sqlite3": ("ZETA_SQLITE_VERSION", "3.54.1"),
 }
 PINNED_VERSIONS = {
-    "asio": "1.30.2",
+    "asio": "1.38.2",
     "bzip2": "1.0.8",
-    "double-conversion": "3.3.0",
-    "fast_float": "8.1.0",
-    "gflags": "2.2.2",
+    "double-conversion": "3.4.0",
+    "fast_float": "8.4.0",
+    "gflags": "2.3.0",
     "glog": "0.7.1",
-    "gtest": "1.17.0",
-    "hwloc": "2.12.2",
+    "gtest": "1.18.0",
+    "hwloc": "2.15.0",
     "libevent": "2.1.12",
-    "libsodium": "1.0.20",
-    "lz4": "1.10.0",
+    "libsodium": "1.0.22",
+    "lz4": "1.11.1",
     "snappy": "1.2.1",
-    "xz_utils": "5.8.1",
-    "zstd": "1.5.7",
+    "xz_utils": "5.8.4",
+    "zstd": "1.6.0",
 }
 FOLLY_SUPPORT = (
-    "libevent", "bzip2", "xz_utils", "lz4", "zstd", "snappy", "libsodium", "openssl",
+    "libevent", "bzip2", "xz_utils", "lz4", "zstd", "snappy", "libsodium",
 )
+SHARED_TLS_PACKAGES = ("zlib", "openssl")
 TARGET_DEPENDENCIES = {
     # Downstream Folly config consumers also need its dependencies in the deps prefix.
     "deps": (
         "fmt", "spdlog", "gtest", "sqlite3", "boost", "gflags", "glog",
-        "double-conversion", "fast_float", *FOLLY_SUPPORT,
+        "double-conversion", "fast_float", *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
     ),
-    "hpx": ("boost", "asio", "hwloc", "jemalloc"),
+    "hpx": ("boost", "asio", "hwloc", "jemalloc", *SHARED_TLS_PACKAGES),
     "folly": (
-        "boost", "double-conversion", "fast_float", "fmt", "gflags", "glog", *FOLLY_SUPPORT,
+        "boost", "double-conversion", "fast_float", "fmt", "gflags", "glog",
+        *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
     ),
 }
 STATIC_PACKAGES = frozenset((
     "asio", "boost", "bzip2", "double-conversion", "fmt", "gflags", "glog", "hwloc",
-    "jemalloc", "libevent", "libsodium", "lz4", "openssl", "snappy", "sqlite3", "xz_utils", "zstd",
+    "jemalloc", "libevent", "libsodium", "lz4", "snappy", "sqlite3", "xz_utils", "zstd",
+    *SHARED_TLS_PACKAGES,
 ))
 PACKAGE_OPTIONS = {
     "boost": {"header_only": False},
@@ -81,9 +85,8 @@ def resolve_policy(
         boost_reference if name == "boost" else f"{name}/{package_version(name, env)}"
         for name in packages
     )
-    # HPX can receive OpenSSL transitively through the managed Boost recipe.
     options = {
-        f"{name}/*:shared": False for name in (*packages, "openssl") if name in STATIC_PACKAGES
+        f"{name}/*:shared": False for name in packages if name in STATIC_PACKAGES
     }
     for name in packages:
         options.update(

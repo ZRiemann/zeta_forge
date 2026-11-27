@@ -20,6 +20,7 @@ from .conan_inputs import (
     toolchain_inputs,
 )
 from .config import RepoConfig
+from .native_artifacts import require_receipt, verify_shared_tls
 from .process import run_command
 from .state_io import digest_json, file_digest, write_json, writer_lock
 
@@ -308,3 +309,15 @@ class ForgeConanProjectBuilder(CMakeProjectBuilder):
 
     def run_conan(self) -> None:
         self.conan_session.ensure_generators()
+
+    def prepare_dependencies(self) -> None:
+        super().prepare_dependencies()
+        stage = self.repo_config.env.get("ZETA_DEPS_STAGE")
+        if stage is None:
+            return
+        profile = self.args.build_type.lower()
+        deps = require_receipt(Path(stage), "deps", profile)
+        generation = conan_state.active_generation(self.conan_session.state_dir)
+        if generation is None:
+            raise RuntimeError(f"No active Conan resolution for {self.native_conan_target} ({profile})")
+        verify_shared_tls(self.native_conan_target, profile, generation[2]["graph"], deps)

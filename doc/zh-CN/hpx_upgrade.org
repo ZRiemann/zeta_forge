@@ -3,7 +3,16 @@
 
 [[file:readme.org][返回文档首页]] | [[file:../en/hpx_upgrade.org][English Version]]
 
-* 当前 master 快照：2026-10-30
+* 当前 master 快照（2026-11-27）
+
+Forge 固定 =97e1f2728d8b9292f20a077868be62ba91a5ea13=（2.1.0-trunk），
+并同步上游 stdexec =1d58877ad898fa3422658d47b28f67deb9c10e80=。
+本次修复 TCP parcelport 停机死锁、worker 饥饿、条件变量超时后的迟到通知，
+并修改 zpp execution 适配器使用的 =make_future= 的 run-loop 和错误传播路径。
+依次重建 HPX、zpp 和 Trader，重新验证单/双 worker execution 以及 TCP/MPI
+生命周期。见 [[file:../project_progress.org::*Native dependency refresh (2026-11-27)][本次升级验证记录]]。
+
+* 上一次 master 快照（2026-10-30）
 
 submodule 从 =6456abf559aeaa05b7a1612d8f8dc59c8d6df511= 更新至
 =b8275fd3c4cd1b17427d02c849d92506379f1c2e=。主要变化包括条件变量唤醒、
@@ -19,8 +28,8 @@ HPX 由 =3rd/hpx= submodule 管理。2026-10-22 的升级将上游 =master= 从
 源码版本号为 =2.0.0=，这是固定的开发快照，不是正式发布 tag。
 
 HPX Builder 同步固定 stdexec 为该上游快照采用的
-=04de75de5807e73a229acf047c6976575e313359=。该值仍与新 HPX checkout
-一致，本次无需修改 Builder 固定值。今后升级仍需核对二者，避免沿用过期覆盖。
+=04de75de5807e73a229acf047c6976575e313359=，适用于 10 月的源码快照。
+每次升级时需要核对源码与 Builder 的固定值。
 保留 C++20、静态链接、jemalloc、networking 和 MPI parcelport；
 上游 examples/tests 继续关闭，tools 继续开启。
 

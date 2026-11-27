@@ -3,7 +3,18 @@
 
 [[file:readme.org][Back to Documentation]] | [[file:../zh-CN/hpx_upgrade.org][Chinese Version]]
 
-* Current master snapshot: 2026-10-30
+* Current master snapshot (2026-11-27)
+
+Forge pins =97e1f2728d8b9292f20a077868be62ba91a5ea13= (2.1.0-trunk) and
+stdexec =1d58877ad898fa3422658d47b28f67deb9c10e80=, matching upstream.
+The snapshot fixes TCP parcelport shutdown deadlocks, worker starvation and
+condition-variable notifications after timeout. It also changes the
+=make_future= run-loop and error paths used by the zpp execution adapters.
+Rebuild HPX, then zpp and Trader, and rerun the single- and dual-worker execution
+checks and TCP/MPI lifecycle checks. See
+[[file:../project_progress.org::*Native dependency refresh (2026-11-27)][upgrade verification]].
+
+* Previous master snapshot (2026-10-30)
 
 The submodule advances from =6456abf559aeaa05b7a1612d8f8dc59c8d6df511= to
 =b8275fd3c4cd1b17427d02c849d92506379f1c2e=. Changes include condition-variable
@@ -20,9 +31,8 @@ upstream =master= from =6e97afa18a1a189d0147397ecb3400917aef2b94= to
 The source reports =2.0.0=; this is a pinned development snapshot, not a release tag.
 
 The HPX builder pins fetched stdexec to the matching upstream baseline
-=04de75de5807e73a229acf047c6976575e313359=. This still matches the new HPX
-checkout, so no builder pin change is needed. Check the pair on each future
-upgrade rather than retaining an obsolete override. C++20, static linking,
+=04de75de5807e73a229acf047c6976575e313359= for the October snapshots.
+Check the pair on each upgrade. C++20, static linking,
 jemalloc, networking and the MPI parcelport
 remain enabled. Upstream examples/tests remain disabled and tools remain enabled.
 

@@ -64,7 +64,7 @@ class HpxBuilder(ForgeConanProjectBuilder):
             "-DHPX_WITH_FETCH_BOOST=OFF",
             "-DHPX_WITH_FETCH_HWLOC=OFF",
             "-DHPX_WITH_FETCH_STDEXEC=ON",
-            "-DHPX_WITH_STDEXEC_TAG=04de75de5807e73a229acf047c6976575e313359",
+            "-DHPX_WITH_STDEXEC_TAG=1d58877ad898fa3422658d47b28f67deb9c10e80",
             f"-DHPX_WITH_GIT_COMMIT={source_commit}",
             f"-DHPX_WITH_GIT_COMMIT_SHORT={source_commit[:7]}",
             "-DHPX_WITH_PKGCONFIG=OFF",

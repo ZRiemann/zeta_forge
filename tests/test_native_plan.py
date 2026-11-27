@@ -65,7 +65,7 @@ class NativePlanTests(unittest.TestCase):
     def test_build_clean_and_publish_scopes_are_distinct(self) -> None:
         prefix = ROOT / "test-prefix"
         rebuild = plan_native(request("rebuild", "debug"), ("folly",), ROOT, prefix, targets=tuple(target.spec for target in NATIVE_TARGETS))
-        self.assertEqual(rebuild.build_scope, ("grpc", "folly"))
+        self.assertEqual(rebuild.build_scope, ("deps", "folly"))
         self.assertEqual(rebuild.clean_scope, ("folly",))
         self.assertEqual(rebuild.publish_scope, ())
         self.assertEqual(rebuild.build_directory("folly"), ROOT / "builder/folly/build/Debug")
@@ -76,6 +76,17 @@ class NativePlanTests(unittest.TestCase):
         self.assertEqual(install.build_scope, ())
         self.assertEqual(install.clean_scope, ())
         self.assertEqual(install.install_prefix, prefix)
+
+        hpx = plan_native(
+            request("build", "release"), ("hpx",), ROOT, prefix,
+            targets=tuple(target.spec for target in NATIVE_TARGETS),
+        )
+        self.assertEqual(hpx.build_scope, ("deps", "hpx"))
+        nng = plan_native(
+            request("build", "release"), ("nng",), ROOT, prefix,
+            targets=tuple(target.spec for target in NATIVE_TARGETS),
+        )
+        self.assertEqual(nng.build_scope, ("nng",))
 
     def test_invalid_action_target_and_prerequisite_graph(self) -> None:
         prefix = ROOT / "test-prefix"
@@ -116,7 +127,7 @@ class NativePlanTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as stdout,
             ):
                 self.assertEqual(cli(project, ["rebuild", "folly", "--profile", "debug", "--dry-run"]), 0)
-            self.assertIn('"order": ["grpc", "folly"]', stdout.getvalue())
+            self.assertIn('"order": ["deps", "folly"]', stdout.getvalue())
             self.assertIn('"clean_scope": ["folly"]', stdout.getvalue())
             self.assertEqual(sorted(engine.root.rglob("*")), before)
 

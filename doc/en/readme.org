@@ -112,7 +112,7 @@ You can invoke builds from the repository root through the unified dispatcher:
 
 #+begin_src bash
 ./zbuild.py build grpc hpx
-./zbuild.py install grpc
+./zbuild.py install deps grpc
 ./zbuild.py install hpx
 ./zbuild.py rebuild
 ../zeta_trader/zbuild.py doctor zeta_owl
@@ -248,7 +248,7 @@ Examples:
 ./zbuild.py build deps --profile debug
 ./zbuild.py install deps --profile debug
 ./zbuild.py build grpc hpx folly nng
-./zbuild.py install grpc
+./zbuild.py install deps grpc
 ./zbuild.py install hpx
 ./zbuild.py install folly
 ./zbuild.py install nng
@@ -280,9 +280,9 @@ The shared Conan dependency versions, including =spdlog=, =fmt=, and =SQLite3=, 
 
 * Current Notes
 
-- gRPC is the workspace source for the core RPC dependency family: Abseil, Protobuf, zlib, TLS/BoringSSL, c-ares, RE2, upb, utf8_range, xxhash, and address_sorting.
+- gRPC uses the Forge Conan zlib and OpenSSL packages. Its source supplies the other core RPC dependencies, including Abseil, Protobuf, c-ares, RE2, upb, utf8_range, xxhash, and address_sorting.
 - HPX examples and tests, including performance-test targets, are disabled by default; the =hpxdep= and =inspect= tools remain enabled and =hpx_stat_viewer.py= remains installable.
-- HPX always fetches stdexec at commit =04de75de5807e73a229acf047c6976575e313359= through =HPX_WITH_FETCH_STDEXEC=ON=; this keeps the installed execution API aligned with the managed =3rd/hpx= source revision.
+- HPX fetches stdexec at commit =1d58877ad898fa3422658d47b28f67deb9c10e80= through =HPX_WITH_FETCH_STDEXEC=ON=, matching the managed =3rd/hpx= snapshot.
 - gRPC test/tooling ecosystem dependencies such as benchmark, bloaty, googletest, googleapis, xDS, Envoy API, protoc-gen-validate, and OpenTelemetry C++ are not installed as default Zeta Forge development dependencies.
 - External zpp builds use Taskflow and RapidJSON from =3rd/= by default.
 - RapidJSON is passed to zpp through =RAPIDJSON_ROOT=.

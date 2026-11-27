@@ -250,7 +250,13 @@ def publication_changes(
     return changes
 
 
-def publish(prefix: Path, forge_root: Path, stages: tuple[tuple[str, str, Path], ...]) -> None:
+def publish(
+    prefix: Path,
+    forge_root: Path,
+    stages: tuple[tuple[str, str, Path], ...],
+    *,
+    required_dependencies: dict[str, tuple[str, ...]] | None = None,
+) -> None:
     if not prefix.is_absolute() or prefix.is_symlink():
         raise RuntimeError(f"Invalid native publication prefix: {prefix}")
     prefix = prefix.resolve()
@@ -267,6 +273,11 @@ def publish(prefix: Path, forge_root: Path, stages: tuple[tuple[str, str, Path],
             for target, profile, path in stages:
                 try:
                     current = require_receipt(path, target, profile)
+                    required = (required_dependencies or {}).get(target, ())
+                    if missing := set(required) - current["dependencies"].keys():
+                        raise RuntimeError(
+                            f"stage does not record required dependencies: {', '.join(sorted(missing))}"
+                        )
                 except (OSError, RuntimeError) as error:
                     raise RuntimeError(
                         f"{target} has no valid {profile} build; "

@@ -23,12 +23,36 @@ from zeta_forge.build_cli import cli
 from zeta_forge.conan_inputs import profile_inputs, sanitize_profiles, toolchain_inputs
 from zeta_forge.conan_policy import resolve_policy
 from zeta_forge.conan_session import ConanSession, materialize_recipe
+from zeta_forge.native_artifacts import verify_shared_tls
 
 from builder.project import ForgeEngine
 from builder.project import project as forge_project
 
 
 class NativeConanSessionTests(unittest.TestCase):
+    def test_shared_tls_policy_selects_static_packages_for_all_conan_consumers(self) -> None:
+        env = {"ZETA_ZLIB_VERSION": "1.3.1", "ZETA_OPENSSL_VERSION": "3.5.0"}
+        for target in ("deps", "hpx", "folly"):
+            with self.subTest(target=target):
+                policy = resolve_policy(target, env, "boost/1.91.0")
+                self.assertIn("zlib/1.3.1", policy.requires)
+                self.assertIn("openssl/3.5.0", policy.requires)
+                self.assertIs(policy.default_options["zlib/*:shared"], False)
+                self.assertIs(policy.default_options["openssl/*:shared"], False)
+
+    def test_shared_tls_rejects_other_package_revisions_and_missing_baseline(self) -> None:
+        package = {
+            "context": "host", "ref": "zlib/1.4#recipe", "package_id": "static",
+            "package_revision": "revision", "package_folder": "/cache/zlib",
+        }
+        canonical = {"conan": {"graph": [package]}}
+        verify_shared_tls("folly", "release", [package], canonical)
+        verify_shared_tls("nng", "release", [], None)
+        with self.assertRaisesRegex(RuntimeError, "different Conan zlib"):
+            verify_shared_tls("hpx", "release", [{**package, "package_revision": "other"}], canonical)
+        with self.assertRaisesRegex(RuntimeError, "different Conan zlib"):
+            verify_shared_tls("future", "release", [package], None)
+
     def test_forge_targets_share_settings_and_keep_toolchain_configuration(self) -> None:
         engine = ForgeEngine(ROOT / "zbuild.py")
         req = request("build", "debug")
@@ -153,6 +177,7 @@ class NativeConanSessionTests(unittest.TestCase):
             contextlib.redirect_stderr(output),
         ):
             self.assertEqual(cli(project, ["build", "deps", "--refresh-conan-lock", "--dry-run"]), 0)
+            self.assertEqual(cli(project, ["build", "grpc", "--refresh-conan-lock", "--dry-run"]), 0)
             for action in (
                 ["install", "deps"], ["doctor", "deps"], ["metadata", "deps"],
                 ["build", "nng"], ["check", "rust-deps"], ["test", "build-tools"],

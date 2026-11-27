@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -69,112 +70,111 @@ class FixtureBuilder(CMakeProjectBuilder):
 
 
 @unittest.skipUnless(
-    all(shutil.which(tool) for tool in ("git", "cmake", "ninja")),
-    "gRPC source staging fixture tools unavailable",
+    all(shutil.which(tool) for tool in ("cmake", "ninja")),
+    "gRPC package fixture tools unavailable",
 )
-class GrpcZlibStagingTests(unittest.TestCase):
-    def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory(prefix="forge-zlib-source-")
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        self.grpc = self.root / "3rd/grpc"
-        for dependency in (
-            "abseil-cpp", "boringssl-with-bazel", "cares/cares", "grpc-proto", "protobuf", "re2", "zlib",
-        ):
-            (self.grpc / "third_party" / dependency).mkdir(parents=True)
-        self.zlib = self.grpc / "third_party/zlib"
-        self.git(self.grpc, "init", "-q")
-        self.git(self.zlib, "init", "-q")
-        (self.grpc / "CMakeLists.txt").write_text(
-            "cmake_minimum_required(VERSION 3.20)\n"
-            "project(grpc_fixture NONE)\n"
-            "add_subdirectory(\"${ZLIB_ROOT_DIR}\" third_party/zlib)\n",
-            encoding="utf-8",
-        )
-        (self.zlib / "CMakeLists.txt").write_text(
-            "if(RENAME_ZCONF AND EXISTS \"${CMAKE_CURRENT_SOURCE_DIR}/zconf.h\")\n"
-            "  file(RENAME \"${CMAKE_CURRENT_SOURCE_DIR}/zconf.h\" "
-            "\"${CMAKE_CURRENT_SOURCE_DIR}/zconf.h.included\")\n"
-            "endif()\n"
-            "configure_file(zconf.h.cmakein zconf.h COPYONLY)\n",
-            encoding="utf-8",
-        )
-        (self.zlib / "zconf.h").write_text("source header\n", encoding="utf-8")
-        (self.zlib / "zconf.h.cmakein").write_text("first pin\n", encoding="utf-8")
-        self.first_pin = self.commit(self.zlib)
-        self.git(self.grpc, "add", "CMakeLists.txt")
-        self.record_pin(self.first_pin)
+class GrpcPackageTests(unittest.TestCase):
+    def test_package_resolution_for_build_and_installed_consumer(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="forge-grpc-deps-") as directory:
+            root = Path(directory)
+            grpc = root / "grpc"
+            for name in ("abseil-cpp", "cares/cares", "grpc-proto", "protobuf", "re2"):
+                (grpc / "third_party" / name).mkdir(parents=True)
+            (grpc / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "project(grpc NONE)\n"
+                "find_package(ZLIB REQUIRED)\nfind_package(OpenSSL REQUIRED)\n"
+                "install(FILES gRPCConfig.cmake DESTINATION lib/cmake/grpc)\n"
+                "install(FILES grpc.pc DESTINATION lib/pkgconfig)\n",
+                encoding="utf-8",
+            )
+            (grpc / "gRPCConfig.cmake").write_text(
+                "add_library(gRPC::grpc++ INTERFACE IMPORTED)\n"
+                "target_link_libraries(gRPC::grpc++ INTERFACE OpenSSL::SSL ZLIB::ZLIB)\n",
+                encoding="utf-8",
+            )
+            (grpc / "grpc.pc").write_text(
+                "Requires.private: libcares openssl re2 zlib\n", encoding="utf-8",
+            )
+            source_config = ForgeEngine(ROOT / "zbuild.py").config
+            config = replace(
+                source_config,
+                install_prefix=root / "published",
+                env={**source_config.env, "ZETA_DEPS_STAGE": str(root / "deps")},
+                source_dirs={**source_config.source_dirs, "ZETA_GRPC_SRC_DIR": grpc},
+            )
+            builder = GrpcBuilder(
+                script_path=root / "builder/grpc/project.py", repo_config=config,
+                args=CommonBuildArgs("Release"),
+            )
+            builder.deps_config.mkdir(parents=True)
+            for package, recipe, targets in (
+                ("ZLIB", "zlib", ("ZLIB::ZLIB",)),
+                ("OpenSSL", "openssl", ("OpenSSL::SSL", "OpenSSL::Crypto")),
+            ):
+                folder = root / recipe
+                (builder.deps_config / f"{package}-release-test-data.cmake").write_text(
+                    f'set({recipe}_LIBRARY_TYPE_RELEASE STATIC)\n'
+                    f'set({recipe}_PACKAGE_FOLDER_RELEASE "{folder}")\n',
+                    encoding="utf-8",
+                )
+                target_lines = []
+                for target in targets:
+                    target_lines.extend((
+                        f"if(NOT TARGET {target})\n",
+                        f"add_library({target} INTERFACE IMPORTED)\n",
+                        f'target_link_directories({target} INTERFACE "$<$<CONFIG:Release>:{folder}/lib>")\n',
+                        "endif()\n",
+                    ))
+                (builder.deps_config / f"{package}Config.cmake").write_text(
+                    "".join(target_lines), encoding="utf-8",
+                )
+            builder.prepare()
+            builder.install()
+            self.assertEqual(
+                (config.install_prefix / "lib/pkgconfig/grpc.pc").read_text(),
+                "Requires.private: libcares zeta-forge-openssl-release re2 zeta-forge-zlib-release\n",
+            )
+            shared = config.install_prefix / "lib/cmake/zeta_deps/Release"
+            shared.parent.mkdir(parents=True)
+            shutil.move(builder.deps_config, shared)
 
-    def git(self, repo: Path, *args: str) -> str:
-        result = subprocess.run(
-            [
-                "git", "-C", str(repo), "-c", "user.name=Forge Tests",
-                "-c", "user.email=forge@example.test", "-c", "commit.gpgsign=false",
-                "-c", "core.hooksPath=/dev/null", *args,
-            ],
-            check=True, capture_output=True, text=True,
-        )
-        return result.stdout.strip()
+            consumer = root / "consumer"
+            consumer.mkdir()
+            project = consumer / "CMakeLists.txt"
+            preamble = "cmake_minimum_required(VERSION 3.22)\nproject(consumer NONE)\n"
+            invocation = [
+                "cmake", "-S", str(consumer), "-B", str(consumer / "build"),
+                "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={config.install_prefix}",
+            ]
+            project.write_text(
+                preamble + "find_package(gRPC CONFIG REQUIRED)\n"
+                "if(NOT TARGET OpenSSL::Crypto OR NOT TARGET ZLIB::ZLIB)\n"
+                '  message(FATAL_ERROR "Missing shared dependencies")\nendif()\n',
+                encoding="utf-8",
+            )
+            result = subprocess.run(invocation, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def commit(self, repo: Path) -> str:
-        self.git(repo, "add", ".")
-        self.git(repo, "commit", "-qm", "Stage fixture source")
-        return self.git(repo, "rev-parse", "HEAD")
+            project.write_text(
+                preamble + "find_package(ZLIB CONFIG REQUIRED)\n"
+                "find_package(OpenSSL CONFIG REQUIRED)\nfind_package(gRPC CONFIG REQUIRED)\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [*invocation, f"-DCMAKE_PREFIX_PATH={config.install_prefix};{shared}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def record_pin(self, commit: str) -> None:
-        self.git(self.grpc, "update-index", "--add", "--cacheinfo", f"160000,{commit},third_party/zlib")
-        self.git(self.grpc, "commit", "-qm", "Record zlib submodule")
-
-    def builder(self, *, override: bool = False) -> GrpcBuilder:
-        config = ForgeEngine(ROOT / "zbuild.py").config
-        config = replace(
-            config, forge_root=self.root, install_prefix=self.root / "install",
-            source_dirs={**config.source_dirs, "ZETA_GRPC_SRC_DIR": self.grpc},
-            source_overrides=frozenset({"ZETA_GRPC_SRC_DIR"}) if override else frozenset(),
-        )
-        return GrpcBuilder(
-            script_path=self.root / "builder/grpc/project.py", repo_config=config, args=CommonBuildArgs("Release"),
-        )
-
-    def test_pinned_source_is_reused_and_refreshed_when_gitlink_changes(self) -> None:
-        builder = self.builder()
-        builder.prepare()
-        renamed = builder.zlib_stage / "zconf.h.included"
-        generated = builder.build_dir / "third_party/zlib/zconf.h"
-        self.assertTrue(renamed.is_file())
-        self.assertEqual(generated.read_text(), "first pin\n")
-        self.assertEqual(self.git(self.zlib, "status", "--porcelain"), "")
-        stamp = builder.configure_stamp.stat().st_mtime_ns
-        staged_stamp = builder.zlib_stage_stamp.stat().st_mtime_ns
-        builder.prepare()
-        self.assertEqual(builder.configure_stamp.stat().st_mtime_ns, stamp)
-        self.assertEqual(builder.zlib_stage_stamp.stat().st_mtime_ns, staged_stamp)
-
-        (self.zlib / "zconf.h.cmakein").write_text("second pin\n", encoding="utf-8")
-        second_pin = self.commit(self.zlib)
-        self.git(self.zlib, "checkout", "--detach", self.first_pin)
-        self.record_pin(second_pin)
-        builder.prepare()
-
-        self.assertEqual(self.git(self.zlib, "rev-parse", "HEAD"), self.first_pin)
-        self.assertEqual(self.git(self.zlib, "status", "--porcelain"), "")
-        self.assertGreater(builder.configure_stamp.stat().st_mtime_ns, stamp)
-        self.assertEqual(generated.read_text(), "second pin\n")
-
-    def test_explicit_source_override_preserves_uncommitted_source_edits(self) -> None:
-        builder = self.builder(override=True)
-        template = self.zlib / "zconf.h.cmakein"
-        template.write_text("override\n", encoding="utf-8")
-        builder.prepare()
-        generated = builder.build_dir / "third_party/zlib/zconf.h"
-        self.assertEqual(generated.read_text(), "override\n")
-        self.assertFalse((builder.zlib_stage / ".git").exists())
-
-        template.write_text("revised override\n", encoding="utf-8")
-        builder.prepare()
-        self.assertEqual(generated.read_text(), "revised override\n")
-        self.assertTrue((self.zlib / "zconf.h").is_file())
-        self.assertEqual(self.git(self.zlib, "status", "--porcelain"), "M zconf.h.cmakein")
+            project.write_text(
+                preamble + "add_library(OpenSSL::SSL INTERFACE IMPORTED)\n"
+                "find_package(gRPC CONFIG REQUIRED)\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(invocation, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("already defined by a different provider", result.stderr)
 
 
 class NativeDeliveryTests(unittest.TestCase):
@@ -182,8 +182,7 @@ class NativeDeliveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="grpc-source-") as directory:
             source = Path(directory)
             for dependency in (
-                "abseil-cpp", "boringssl-with-bazel", "cares/cares",
-                "protobuf", "re2", "zlib",
+                "abseil-cpp", "cares/cares", "protobuf", "re2",
             ):
                 (source / "third_party" / dependency).mkdir(parents=True)
             engine = ForgeEngine(ROOT / "zbuild.py")
@@ -267,19 +266,27 @@ class NativeDeliveryTests(unittest.TestCase):
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)
             engine.config = replace(engine.config, install_prefix=engine.root / "published")
-            seed_stage(engine, "grpc")
-            grpc = engine.require_built(request("build"), "grpc")
-            seed_stage(engine, "folly", {"grpc": grpc["artifact_id"]})
+            seed_stage(engine, "deps")
+            deps = engine.require_built(request("build"), "deps")
+            seed_stage(engine, "grpc", {"deps": deps["artifact_id"]})
+            seed_stage(engine, "folly", {"deps": deps["artifact_id"]})
             with (
                 mock.patch.object(engine, "builder", side_effect=AssertionError("builder used")),
                 mock.patch("builder.native_engine.require_command", side_effect=AssertionError("tool used")),
             ):
                 engine.preflight(request("install"), ("folly",))
-                with self.assertRaisesRegex(RuntimeError, "explicitly install grpc"):
+                with self.assertRaisesRegex(RuntimeError, "explicitly install deps"):
                     engine.execute(request("install"), ("folly",))
-                engine.execute(request("install"), ("grpc",))
+                with self.assertRaisesRegex(RuntimeError, "explicitly install deps"):
+                    engine.execute(request("install"), ("grpc",))
+                engine.execute(request("install"), ("deps",))
                 engine.execute(request("install"), ("folly",))
             self.assertTrue((engine.config.install_prefix / "old.a").is_file())
+            owners = engine.config.install_prefix / "share/zeta_forge/native/owners.json"
+            self.assertEqual(
+                set(json.loads(owners.read_text(encoding="utf-8"))["owners"]),
+                {"release:deps", "release:folly"},
+            )
 
     def test_forge_build_rebuild_and_install_share_default_targets(self) -> None:
         project = forge_project(ROOT / "zbuild.py")
@@ -294,12 +301,24 @@ class NativeDeliveryTests(unittest.TestCase):
                     ("nng",),
                 )
 
-    def test_forge_install_requires_successful_builds(self) -> None:
+    def test_forge_rejects_old_grpc_stage_without_a_deps_identity(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zbuild-install-") as directory:
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)
             engine.config = replace(engine.config, install_prefix=engine.root / "published")
             seed_stage(engine, "grpc")
+            with self.assertRaisesRegex(RuntimeError, "stage does not record required dependencies: deps"):
+                engine.execute(request("install"), ("grpc",))
+            self.assertFalse((engine.config.install_prefix / "old.a").exists())
+
+    def test_forge_install_requires_successful_builds(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="zbuild-install-") as directory:
+            engine = ForgeEngine(ROOT / "zbuild.py")
+            engine.root = Path(directory)
+            engine.config = replace(engine.config, install_prefix=engine.root / "published")
+            seed_stage(engine, "deps")
+            deps = engine.require_built(request("build"), "deps")
+            seed_stage(engine, "grpc", {"deps": deps["artifact_id"]})
             with mock.patch.object(engine, "builder", side_effect=AssertionError("builder used")):
                 with self.assertRaisesRegex(RuntimeError, "build hpx --profile release"):
                     engine.execute(request("install"), ("grpc", "hpx"))

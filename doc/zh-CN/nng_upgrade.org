@@ -3,9 +3,16 @@
 
 [[file:readme.org][返回文档首页]] | [[file:../en/nng_upgrade.org][English Version]]
 
-* 当前 main 快照：2026-10-30
+* 当前 main 快照（2026-11-27）
 
-submodule 现固定 =main= 的 =5a0634a1ccd5f29989b7d25132e2be952af995a1=
+Forge 固定 =caf6f9f0b220a8e182875707db3fd05142d913ea=（2.2.0-dev）。
+本次修复长 URL 和纯路径 URL 的复制，以及 Windows 的 AF_UNIX 探测。
+四个 endpoint uint64 接口仍只有声明，=nng_dialer_get_addr= 仍已移除。
+验证和重建状态见 [[file:../project_progress.org::*Native dependency refresh (2026-11-27)][本次升级记录]]。
+
+* 上一次 main 快照（2026-10-30）
+
+上一次 =main= 固定在 =5a0634a1ccd5f29989b7d25132e2be952af995a1=
 （2.2.0-dev），后文 v2.0.0 是上一次发布版基线。历史 CPM fallback
 仍为 v2.0.0，与托管源码并不相同。用 =git rev-parse HEAD= 核验提交，
 当前快照不对应正式版 tag。

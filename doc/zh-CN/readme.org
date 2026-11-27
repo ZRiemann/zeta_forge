@@ -105,7 +105,7 @@ sudo apt-get install libopenmpi-dev openmpi-bin
 
 #+begin_src bash
 ./zbuild.py build grpc hpx
-./zbuild.py install grpc
+./zbuild.py install deps grpc
 ./zbuild.py install hpx
 ./zbuild.py rebuild
 ../zeta_trader/zbuild.py doctor zeta_owl
@@ -222,7 +222,7 @@ export ZETA_INSTALL_PREFIX=/path/to/install/prefix
 ./zbuild.py build deps --profile debug
 ./zbuild.py install deps --profile debug
 ./zbuild.py build grpc hpx folly nng
-./zbuild.py install grpc
+./zbuild.py install deps grpc
 ./zbuild.py install hpx
 ./zbuild.py install folly
 ./zbuild.py install nng
@@ -252,9 +252,9 @@ cd "$ZETAX_ROOT/zpp"
 
 * 当前说明
 
-- gRPC 是工作区内核心 RPC 依赖族的统一来源：Abseil、Protobuf、zlib、TLS/BoringSSL、c-ares、RE2、upb、utf8_range、xxhash 和 address_sorting。
+- gRPC 使用 Forge Conan 提供的 zlib 和 OpenSSL。其源码提供其余核心 RPC 依赖，包括 Abseil、Protobuf、c-ares、RE2、upb、utf8_range、xxhash 和 address_sorting。
 - HPX 默认关闭 examples、tests 及性能测试目标；保留 =hpxdep=、=inspect= 工具，并继续安装 =hpx_stat_viewer.py=。
-- HPX 通过 =HPX_WITH_FETCH_STDEXEC=ON= 固定获取 commit =04de75de5807e73a229acf047c6976575e313359= 的 stdexec，使安装后的 execution API 与托管的 =3rd/hpx= 源码修订保持一致。
+- HPX 通过 =HPX_WITH_FETCH_STDEXEC=ON= 固定获取 =1d58877ad898fa3422658d47b28f67deb9c10e80= 的 stdexec，与托管的 =3rd/hpx= 快照一致。
 - gRPC 的测试/工具生态依赖，例如 benchmark、bloaty、googletest、googleapis、xDS、Envoy API、protoc-gen-validate 和 OpenTelemetry C++，默认不作为 Zeta Forge 开发依赖安装。
 - 外部 zpp 构建默认使用 =3rd/taskflow= 和 =3rd/rapidjson=。
 - RapidJSON 通过 =RAPIDJSON_ROOT= 传递给 zpp。

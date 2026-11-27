@@ -8,6 +8,7 @@ from zeta_forge.conan_openssl import (
     package_from_generators,
     write_openssl_manifest,
 )
+from zeta_forge.conan_pkgconfig import write_tls_pkgconfig
 from zeta_forge.conan_session import install_native
 from zeta_forge.config import RepoConfig
 
@@ -82,6 +83,9 @@ class DepsBuilder:
         self.install_rapidjson_config(install_dir)
         self.install_boost_findboost_compat(install_dir)
         write_openssl_manifest(install_dir, openssl_version, openssl_package)
+        write_tls_pkgconfig(
+            self.generators_dir, prefix or self.repo_config.install_prefix, self.args.build_type,
+        )
 
         print(f"Installed zeta deps CMake package files to: {install_dir}")
 

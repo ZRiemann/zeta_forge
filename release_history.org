@@ -5,6 +5,20 @@
 
 * Release History
 
+** v1.29.0 - 2026-11-27T06:09:41Z
+:PROPERTIES:
+:CUSTOM_ID: v1.29.0
+:END:
+
+*** Changes
+- Use the profile's shared Conan zlib and OpenSSL packages for gRPC, HPX, and Folly. Replace Folly's staged gRPC prerequisite with the shared deps stage.
+- Record dependency identity in native receipts and require matching published deps for consumers. Rebuild legacy stages before publishing.
+- Refresh the gRPC, HPX, Folly, and NNG source pins and update Conan dependency defaults.
+
+*** Validation
+- Checked staged whitespace. Prior Release configure and Forge test results, including the Zig test failure, are recorded in [[file:doc/project_progress.org::*Native dependency refresh (2026-11-27)][project progress]].
+- No tests or builds ran for this commit. Full native build, staging, and publication acceptance remains pending.
+
 ** v1.28.0 - 2026-11-27T03:08:21Z
 :PROPERTIES:
 :CUSTOM_ID: v1.28.0

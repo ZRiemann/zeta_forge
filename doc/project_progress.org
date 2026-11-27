@@ -560,3 +560,30 @@ Gradle with the preparation command. With SDK 36, Build Tools 36.0.0 and NDK
 all 17 Debug JVM tests successfully with offline dependencies and fixture host
 assets. Live first installation from Google, Studio launch, full APK assembly
 and clean USB recovery remain unverified.
+
+* Native dependency refresh (2026-11-27)
+
+The Forge worktree based on =c34cc47= updates the four source pins listed in
+[[file:en/third_party_usage.org::*Source baseline (2026-11-27)][the dependency baseline]].
+All 39 recursive gRPC gitlinks match the prerelease. HPX selects the matching
+upstream stdexec revision. Existing local changes to the Forge native
+dependency and publication code are included in the verification worktree.
+
+- Isolated Release CMake configure and generation passed for gRPC, HPX, Folly
+  and NNG with their Forge builder arguments on Linux x86_64 / GCC 15.3 /
+  CMake 4.3.4. gRPC used the existing Forge Release deps stage. HPX and Folly
+  used the existing Conan generators. The fetched stdexec checkout matched the
+  new pin.
+- The NNG API and URL objects compiled. The endpoint symbol check found none
+  of the four declared uint64 functions or the removed dialer address getter.
+- Both Release and Debug build dry runs passed. The 20 focused Forge builder
+  and native delivery tests passed. The full Forge suite passed 196 of 197
+  tests. The Zig toolchain-to-adapter architecture failure also reproduced on
+  an archived copy of =c34cc47=.
+
+The library build, staging and publication acceptance is pending. When running
+it, build and publish the new Release artifacts before rebuilding zpp and
+Trader against them. Verify gRPC code generation and installed consumption,
+HPX execution and TCP/MPI lifecycle, Folly's installed package and zpp
+consumers, and NNG C++ transport tests and Rust FFI. Debug library builds and
+runtime and performance checks remain pending.

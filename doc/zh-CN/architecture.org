@@ -74,7 +74,8 @@ Forge 测试只验证自身入口和公共工具库契约；外部项目在各�
 6. 执行 CMake configure，写入 build stamp。
 7. 执行 CMake build；执行 =install= 动作时，执行 CMake install。
 
-默认顺序为 =deps grpc hpx folly nng=；folly 的 gRPC 依赖使用工程内 staging。
+默认顺序为 =deps grpc hpx folly nng=。gRPC、HPX 和 Folly 使用同一 profile
+的 =deps= 提供的 Conan zlib 和 OpenSSL。
 
 * 公共库模块
 

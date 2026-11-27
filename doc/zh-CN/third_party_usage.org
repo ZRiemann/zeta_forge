@@ -28,7 +28,7 @@ export ZETA_INSTALL_PREFIX=$HOME/.local
 cd "$ZETAX_ROOT/zeta_forge"
 ./common/prepare_debian.sh
 ./zbuild.py build
-./zbuild.py install grpc
+./zbuild.py install deps grpc
 ./zbuild.py install hpx
 ./zbuild.py install folly
 ./zbuild.py install nng
@@ -119,54 +119,43 @@ export ZETA_TASKFLOW_SRC_DIR=$HOME/git/taskflow
 
 * 版本与更新
 
-** 源码基线：2026-10-30
+** 源码基线（2026-11-27）
 
 | 库 | 版本 / 分支 | 固定提交 |
 |-
-| NNG | =main= (2.2.0-dev) | =5a0634a1ccd5f29989b7d25132e2be952af995a1= |
-| HPX | 上游 =master= 快照 | =b8275fd3c4cd1b17427d02c849d92506379f1c2e= |
-| gRPC | [[https://github.com/grpc/grpc/releases/tag/v1.84.0][v1.84.0]] | =3252a89f10d8e92997862167ca7d095ecda85973= |
-| Folly | [[https://github.com/facebook/folly/releases/tag/v2026.10.19.00][v2026.10.19.00]] | =ea41cb2f0b3c13a225a616ffef33cdfa85eb4aad= |
+| NNG | =main= (2.2.0-dev) | =caf6f9f0b220a8e182875707db3fd05142d913ea= |
+| HPX | =master= (2.1.0-trunk) | =97e1f2728d8b9292f20a077868be62ba91a5ea13= |
+| gRPC | [[https://github.com/grpc/grpc/releases/tag/v1.86.0-pre1][v1.86.0-pre1]] | =ef30d1f42ec92cd0c80ed1d67fddcaaba837b219= |
+| Folly | [[https://github.com/meta/folly/releases/tag/v2026.11.23.00][v2026.11.23.00]] | =35ad7a700404496d82178d61669a3aeb7d87045f= |
 | Taskflow | =v4.1.0=（不变） | =45366fe5bc4f2f8ec9aa590b40c504e296886865= |
 | RapidJSON | 开发快照（不变） | =24b5e7a8b27f42fa16b96fc70aade9106cf7102f= |
 
-HPX 的默认分支为 =master=，不是 =main=；此处固定开发快照，不是正式发布 tag。
-stdexec 仍固定为 =04de75de5807e73a229acf047c6976575e313359=，与上游一致。
-嵌套子模块跟随父提交的 gitlink，不跟随其最新分支。
-gRPC 新增 =third_party/grpc-proto=，固定在
-=ec30f589e2519d595688b9a42f88a91bdd6b733f=；反射与 channelz 代码生成
-依赖它，因此 Forge 将其加入源码预检。
+HPX 开发快照使用与上游一致的 stdexec =1d58877ad898fa3422658d47b28f67deb9c10e80=。
+嵌套子模块跟随父提交的 gitlink。gRPC 预发布版新增 =third_party/autosharding= 和
+=third_party/cel-c=，并将 =third_party/grpc-proto= 更新到
+=dd549fc4ed04b60b0fdd3866b82ef0a7c87c6e4f=。Forge 预检 =grpc-proto=，
+反射、Channelz 和健康检查等 C++ 代码生成使用其中的 schema。
 
-Forge 在配置 gRPC 前，将固定提交的 zlib 源码导出到
-=builder/grpc/build/<profile>/zlib-source=。显式设置 =ZETA_GRPC_SRC_DIR=
-或使用 Forge 检出外的第三方根目录时，从所选目录复制 zlib。gRPC 使用
-这份副本生成 zlib 配置头，保持原始检出干净。源码输入发生变化时刷新副本。
-
-旧版 gRPC 构建可能已在原始 zlib 检出中将 =zconf.h= 改名为
-=zconf.h.included=。若改名后的内容与固定提交中的头文件相同，且
-=zconf.h= 不存在，检查工作区状态前可将其移回原名。
+Forge 通过 gRPC 的 =package= 模式消费同 profile 的 =deps= 提供的 Conan
+zlib 和 OpenSSL。显式设置 =ZETA_GRPC_SRC_DIR= 时也使用这组包。安装后的
+=gRPCConfig.cmake= 从匹配的 =deps= 目录加载包，gRPC 的 pkg-config 文件
+通过 Forge 的 profile 专属包名解析到同一组静态库。
 
 ** 兼容性与验证边界
 
-- NNG 的历史 CPM fallback 同步为 =2.0.0=。RC1 到正式版的变化、已有
-  zpp API 迁移和后续 Rust FFI 重建要求见 [[file:nng_upgrade.org][NNG 升级与下游适配]]。
-- HPX 包含停机、MPI、同步原语和调度器修复，见
-  [[file:hpx_upgrade.org][HPX 主线升级与下游适配]]；其中 2026-10-15 的验收结果仅适用于旧提交。
-- gRPC 包含代理主机名匹配、取消与泄漏、transport 竞态修复。继续使用
-  module provider、代码生成和禁用 archive 下载的配置，不选预发布版。
-- Folly 修复 RequestContext、定时器自旋、异步完成处理和协程帧对齐，
-  同时删除 =folly::bit_cast=、=folly::invoke=、=folly::prevPowTwo=。
-  消费者需检查这些接口，并按需使用对应标准库设施。Folly 不保证提交之间的
-  ABI 稳定，下游源码兼容性和性能需要单独验证。
-- Builder 保留静态链接、配置的 C++ 标准、Conan 固定版本和功能开关。
-  静态检查只核对选项及依赖声明，不代表 CMake 配置或编译通过。Folly 新增的
-  缺失依赖下载 fallback 使后续完整构建仍需核对依赖来源；共享依赖继续由 Forge 管理。
+- NNG 修复 URL 复制和 Windows AF_UNIX 探测。历史 CPM fallback 仍选择 =2.0.0=。
+  zpp API 和 Rust FFI 重建要求见 [[file:nng_upgrade.org][NNG 升级与下游适配]]。
+- HPX 包含 TCP 停机、调度器以及 future/sender 修复。发布 HPX 后重建
+  =zpp_hpx=，使导出的包记录新提交。见 [[file:hpx_upgrade.org][HPX 主线升级与下游适配]]。
+- gRPC 启用 C++ 代码生成并关闭 archive 下载，Abseil、c-ares、Protobuf 和 RE2
+  来自上游固定源码。
+- Folly 修复 =IOBuf= 链清理和队列对齐，CMake 将 Boost 改为可选，并删除
+  =Task::scheduleOn=。使用 =co_withExecutor=，并用新 Folly 包重建静态链接消费者。
 
-2026-10-22 的更新范围是源码、配置、文档和轻量检查，没有编译安装四个库或重建 zpp/Trader。
-已有安装和二进制仍对应旧输入；将来安装后需要重建受影响的静态链接消费者和
-Rust FFI。Debug、运行时联调和性能均未验证。
+本次证据和待验证的构建、发布及下游检查见
+[[file:../project_progress.org::*Native dependency refresh (2026-11-27)][2026-11-27 升级记录]]。
 
-2026-10-22 实际验证记录：
+** 历史验证记录（2026-10-22）
 
 - 六个库的源码提交、适用的发布 tag 和递归 gitlink 均与当时基线一致；
   四个 Builder 选中托管源码，源码预检通过。

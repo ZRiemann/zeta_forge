@@ -24,6 +24,7 @@ PINNED_VERSIONS = {
     "glog": "0.7.1",
     "gtest": "1.18.0",
     "hwloc": "2.15.0",
+    "libcurl": "8.23.0",
     "libevent": "2.1.12",
     "libsodium": "1.0.22",
     "lz4": "1.11.1",
@@ -39,7 +40,7 @@ TARGET_DEPENDENCIES = {
     # Downstream Folly config consumers also need its dependencies in the deps prefix.
     "deps": (
         "fmt", "spdlog", "gtest", "sqlite3", "boost", "gflags", "glog",
-        "double-conversion", "fast_float", *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
+        "double-conversion", "fast_float", "libcurl", *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
     ),
     "hpx": ("boost", "asio", "hwloc", "jemalloc", *SHARED_TLS_PACKAGES),
     "folly": (
@@ -49,13 +50,20 @@ TARGET_DEPENDENCIES = {
 }
 STATIC_PACKAGES = frozenset((
     "asio", "boost", "bzip2", "double-conversion", "fmt", "gflags", "glog", "hwloc",
-    "jemalloc", "libevent", "libsodium", "lz4", "snappy", "sqlite3", "xz_utils", "zstd",
+    "jemalloc", "libcurl", "libevent", "libsodium", "lz4", "snappy", "sqlite3", "xz_utils", "zstd",
     *SHARED_TLS_PACKAGES,
 ))
 PACKAGE_OPTIONS = {
     "boost": {"header_only": False},
     "glog": {"with_unwind": False},
     "gtest": {"build_gmock": False, "no_main": False},
+    "libcurl": {
+        "with_nghttp2": True,
+        "with_proxy": True,
+        "with_ssl": "openssl",
+        "with_threaded_resolver": True,
+        "with_zlib": True,
+    },
     "libevent": {"with_openssl": False},
     "spdlog": {"header_only": True},
 }
@@ -64,7 +72,7 @@ PACKAGE_OPTIONS = {
 @dataclass(frozen=True)
 class NativeConanPolicy:
     requires: tuple[str, ...]
-    default_options: dict[str, bool]
+    default_options: dict[str, bool | str]
 
 
 def package_version(package: str, env: Mapping[str, str]) -> str:
@@ -85,7 +93,7 @@ def resolve_policy(
         boost_reference if name == "boost" else f"{name}/{package_version(name, env)}"
         for name in packages
     )
-    options = {
+    options: dict[str, bool | str] = {
         f"{name}/*:shared": False for name in packages if name in STATIC_PACKAGES
     }
     for name in packages:

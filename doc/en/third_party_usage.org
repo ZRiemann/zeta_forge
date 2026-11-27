@@ -171,6 +171,59 @@ profile-specific Forge package names to resolve the same static archives.
 See the [[file:../project_progress.org::*Native dependency refresh (2026-11-27)][2026-11-27 upgrade record]]
 for current evidence and remaining build, publication and downstream checks.
 
+** libcurl multi for outbound HTTP and SSE
+:PROPERTIES:
+:CUSTOM_ID: libcurl-multi
+:END:
+
+Forge =deps= pins [[https://curl.se/mail/lib-2026-10/0003.html][libcurl 8.23.0]], the latest stable release as of 2026-11-27.
+The static Conan package uses the same profile's Forge OpenSSL and zlib.
+It enables the threaded asynchronous DNS resolver, proxy support and HTTP/2
+via nghttp2. HTTP/1.1 remains available for endpoints and proxies that use it.
+
+#+begin_src bash
+./zbuild.py build deps --profile release
+./zbuild.py install deps --profile release
+#+end_src
+
+Add =<prefix>/lib/cmake/zeta_deps/<BuildType>= to the consumer's
+=CMAKE_PREFIX_PATH= so CMake can find curl and its dependencies together.
+Use =find_package(CURL CONFIG REQUIRED)= and link =CURL::libcurl=. To select
+that copy explicitly, point =CURL_DIR= at the same directory. Forge resolves
+a new Conan lock when the dependency policy changes. Reconfigure the consumer
+after publishing the matching profile.
+
+The transport for multi-provider AI APIs is [[https://curl.se/libcurl/c/libcurl-multi.html][libcurl multi]]. Incremental body
+callbacks support SSE, and connection reuse, proxy support and TLS verification
+reduce the HTTP client code and testing owned by zpp. A Beast client would also
+need to manage connection pooling and proxy tunnels. Beast uses Boost.Asio,
+and the current HPX service I/O pool uses standalone Asio. libcurl's socket
+and timer interface can use the existing HPX I/O context.
+
+For an HPX host, implement the transport adapter in zpp as follows.
+
+1. Serialize each =CURLM= and its easy handles on one HPX service I/O context.
+   Register socket readiness with [[https://curl.se/libcurl/c/CURLMOPT_SOCKETFUNCTION.html][=CURLMOPT_SOCKETFUNCTION=]] and deadlines with
+   [[https://curl.se/libcurl/c/CURLMOPT_TIMERFUNCTION.html][=CURLMOPT_TIMERFUNCTION=]]. Call
+   [[https://curl.se/libcurl/c/curl_multi_socket_action.html][=curl_multi_socket_action()=]] on those events. Schedule a zero-delay timer
+   after the current callback returns. Keep socket ownership with libcurl
+   and discard stale readiness notifications after a watch is removed.
+2. Keep I/O callbacks bounded. Hand off stream bytes through a bounded buffer
+   and wake HPX lightweight tasks. zpp owns incremental SSE parsing, backpressure
+   and transport deadlines. Provider code owns vendor event mapping and retries.
+3. Post cancellations to the same I/O context and remove easy handles outside
+   libcurl callbacks. Deliver one final outcome per request. During shutdown,
+   stop accepting requests, drain or cancel transfers, and release watches,
+   timers and handles before HPX finalization. Keep the HPX driver behind the
+   zpp transport interface so Provider code can also run in hosts without HPX.
+
+An isolated Linux Release probe linked the published =CURL::libcurl= target
+with HPX =97e1f27=. It used verified HTTPS with a local certificate, delivered
+the first SSE event before the response ended, and accepted cancellation from
+an HPX task with one and two workers. HTTP/2 capability was confirmed at
+runtime. The downstream adapter, live HTTP/2 transfers, deployment proxies
+and concurrent shutdown still need validation.
+
 ** Historical verification (2026-10-22)
 
 - All six source revisions, release tags where applicable and recursive gitlinks

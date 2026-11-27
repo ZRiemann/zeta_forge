@@ -587,3 +587,20 @@ Trader against them. Verify gRPC code generation and installed consumption,
 HPX execution and TCP/MPI lifecycle, Folly's installed package and zpp
 consumers, and NNG C++ transport tests and Rust FFI. Debug library builds and
 runtime and performance checks remain pending.
+
+* libcurl delivery and HPX integration (2026-11-27)
+
+The =deps= policy pins static libcurl 8.23.0 with threaded asynchronous DNS,
+proxy support and HTTP/2. The Conan graph resolved libnghttp2 1.68.1 and
+reused the Forge OpenSSL 3.6.2 and zlib 1.4 packages. Isolated Linux x86-64
+Release =build deps= and =install deps= passed, along with 55 focused Python
+and fixture tests. The published =CURL::libcurl= target linked with the
+installed HPX =97e1f27= in a downstream CMake probe. The probe confirmed
+runtime SSL, asynchronous DNS, HTTP/2 and zlib support, and passed a
+certificate-verified loopback HTTPS SSE POST and cancellation from an HPX
+task with one and two workers.
+
+See [[file:en/third_party_usage.org::#libcurl-multi][the outbound HTTP and SSE upgrade guide]] for the zpp adapter design.
+The downstream adapter is the next implementation step. Debug package
+delivery, live HTTP/2 transfer, deployment proxies and concurrent shutdown
+remain open.

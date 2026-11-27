@@ -30,6 +30,24 @@ from builder.project import project as forge_project
 
 
 class NativeConanSessionTests(unittest.TestCase):
+    def test_libcurl_is_delivered_by_deps_for_async_https(self) -> None:
+        policy = resolve_policy("deps", {}, "boost/1.91.0")
+        self.assertIn("libcurl/8.23.0", policy.requires)
+        for name, value in {
+            "shared": False,
+            "with_nghttp2": True,
+            "with_proxy": True,
+            "with_ssl": "openssl",
+            "with_threaded_resolver": True,
+            "with_zlib": True,
+        }.items():
+            with self.subTest(option=name):
+                self.assertEqual(policy.default_options[f"libcurl/*:{name}"], value)
+        for target in ("hpx", "folly"):
+            with self.subTest(target=target):
+                references = resolve_policy(target, {}, "boost/1.91.0").requires
+                self.assertFalse(any(ref.startswith("libcurl/") for ref in references))
+
     def test_shared_tls_policy_selects_static_packages_for_all_conan_consumers(self) -> None:
         env = {"ZETA_ZLIB_VERSION": "1.3.1", "ZETA_OPENSSL_VERSION": "3.5.0"}
         for target in ("deps", "hpx", "folly"):

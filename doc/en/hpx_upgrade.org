@@ -74,6 +74,9 @@ commit and report its parent instead; recording that parent would incorrectly
 fail zpp's exact-revision gate. This override also makes a source revision
 change invalidate the configure arguments even when no watched CMake file changed.
 
+For outbound HTTP and SSE, see the
+[[file:third_party_usage.org::#libcurl-multi][libcurl multi selection and HPX integration]].
+
 * Release delivery and validation
 
 Run each command only after the previous one succeeds. Shared Release

@@ -5,6 +5,20 @@
 
 * 发布历史
 
+** v1.30.0 - 2026-11-27T06:27:34Z
+:PROPERTIES:
+:CUSTOM_ID: v1.30.0
+:END:
+
+*** 变更
+- Forge deps 交付 libcurl 8.23.0 静态库，共用 OpenSSL 和 zlib，启用线程式 DNS、代理及基于 nghttp2 的 HTTP/2。
+- 记录 =CURL::libcurl= 的下游使用方式，以及面向出站 HTTP 和 SSE 的 libcurl multi 与 HPX 接入方案。
+- 新增回归测试，覆盖 libcurl 包的选择与选项。
+
+*** 验证
+- 此前的隔离 Linux Release 交付、55 项聚焦测试，以及 HPX 回环 HTTPS SSE 和取消探针结果见 [[file:../project_progress.org::*libcurl delivery and HPX integration (2026-11-27)][项目进展]]。
+- 已检查暂存差异的空白格式。本次提交未运行测试或构建。Debug 交付、实际 HTTP/2 传输、部署代理和并发停机仍待验证。
+
 ** v1.29.0 - 2026-11-27T06:09:41Z
 :PROPERTIES:
 :CUSTOM_ID: v1.29.0

@@ -65,6 +65,8 @@ Forge 从 =git rev-parse HEAD= 显式传入 =HPX_WITH_GIT_COMMIT= 及其短格�
 精确版本检查误拒绝。显式传入还会使源码提交变化反映到 configure 参数中，
 即使受监测的 CMake 文件没有变化，也会重新配置。
 
+出站 HTTP 和 SSE 见 [[file:third_party_usage.org::#libcurl-multi][libcurl multi 选型与 HPX 接入方案]]。
+
 * Release 交付与验证
 
 逐步执行，每一步成功后再继续。已安装的共享 Release 依赖是前置条件。

@@ -5,6 +5,20 @@
 
 * Release History
 
+** v1.30.0 - 2026-11-27T06:27:34Z
+:PROPERTIES:
+:CUSTOM_ID: v1.30.0
+:END:
+
+*** Changes
+- Deliver static libcurl 8.23.0 through Forge deps with shared OpenSSL and zlib, threaded DNS, proxy support, and HTTP/2 via nghttp2.
+- Document consumption of =CURL::libcurl= and the proposed libcurl multi integration with HPX for outbound HTTP and SSE.
+- Add regression coverage for the libcurl package selection and options.
+
+*** Validation
+- Prior isolated Linux Release delivery, 55 focused tests, and the HPX loopback HTTPS SSE and cancellation probe are recorded in [[file:doc/project_progress.org::*libcurl delivery and HPX integration (2026-11-27)][project progress]].
+- Checked staged whitespace. No tests or builds ran for this commit. Debug delivery, live HTTP/2 transfers, deployment proxies, and concurrent shutdown remain open.
+
 ** v1.29.0 - 2026-11-27T06:09:41Z
 :PROPERTIES:
 :CUSTOM_ID: v1.29.0

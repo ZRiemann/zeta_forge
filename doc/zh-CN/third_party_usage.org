@@ -155,6 +155,50 @@ zlib 和 OpenSSL。显式设置 =ZETA_GRPC_SRC_DIR= 时也使用这组包。安�
 本次证据和待验证的构建、发布及下游检查见
 [[file:../project_progress.org::*Native dependency refresh (2026-11-27)][2026-11-27 升级记录]]。
 
+** 出站 HTTP 与 SSE 选型 libcurl multi
+:PROPERTIES:
+:CUSTOM_ID: libcurl-multi
+:END:
+
+Forge =deps= 固定 [[https://curl.se/mail/lib-2026-10/0003.html][libcurl 8.23.0]]，这是截至 2026-11-27 的最新稳定版。
+Conan 静态包使用同一 profile 的 Forge OpenSSL 和 zlib，启用线程式异步 DNS、
+代理和基于 nghttp2 的 HTTP/2，同时支持使用 HTTP/1.1 的端点和代理。
+
+#+begin_src bash
+./zbuild.py build deps --profile release
+./zbuild.py install deps --profile release
+#+end_src
+
+下游将 =<prefix>/lib/cmake/zeta_deps/<BuildType>= 加入 =CMAKE_PREFIX_PATH=，
+使 CMake 同时找到 curl 和它的依赖。使用 =find_package(CURL CONFIG REQUIRED)=
+并链接 =CURL::libcurl=。要明确选用这份包，可将 =CURL_DIR= 指向同一目录。
+依赖策略变化时，Forge 会解析新的 Conan lock。发布匹配的 profile 后重新配置下游。
+
+多厂商 AI API 采用 [[https://curl.se/libcurl/c/libcurl-multi.html][libcurl multi]]。响应体增量回调可以承载 SSE，
+连接复用、代理和 TLS 校验减少了 zpp 长期维护和测试的 HTTP 客户端代码。
+采用 Beast 时，zpp 还需要管理连接池和代理隧道。Beast 使用 Boost.Asio，
+当前 HPX 的服务 I/O 池使用独立版 Asio。libcurl 的 socket 和 timer 接口可以
+接入现有 HPX I/O context。
+
+HPX 宿主的 zpp 传输层推荐按以下方式接入。
+
+1. 每个 =CURLM= 及其 easy handles 由同一个 HPX 服务 I/O context 串行管理。
+   用 [[https://curl.se/libcurl/c/CURLMOPT_SOCKETFUNCTION.html][=CURLMOPT_SOCKETFUNCTION=]] 注册就绪监听，用
+   [[https://curl.se/libcurl/c/CURLMOPT_TIMERFUNCTION.html][=CURLMOPT_TIMERFUNCTION=]] 更新定时器，由这些事件调用
+   [[https://curl.se/libcurl/c/curl_multi_socket_action.html][=curl_multi_socket_action()=]] 推进传输。零延迟定时器也在当前回调返回后执行。
+   socket 由 libcurl 持有。撤销监听后，丢弃迟到的就绪通知。
+2. I/O 回调只做有界处理，把流数据交给有界缓冲区并通知 HPX 轻量任务。
+   zpp 负责 SSE 增量解析、背压和传输超时，Provider 负责厂商事件映射和重试。
+3. 将取消投递回同一个 I/O context，在 libcurl 回调之外移除 easy handle，
+   每个请求只交付一次终态。停机时先停止接单，再排空或取消在途传输，并在
+   HPX finalize 前释放监听、定时器和句柄。将 HPX 驱动封装在 zpp 的传输入口
+   后面，使 Provider 也能在无 HPX 的宿主运行。
+
+隔离的 Linux Release 探针链接了发布后的 =CURL::libcurl= 与 HPX =97e1f27=。
+使用本地证书完成 HTTPS 校验后，单 worker 和双 worker 均能在响应结束前交付首个
+SSE 事件，并从 HPX 任务发回取消。运行时确认了 HTTP/2 能力。下游适配器、实际
+HTTP/2 传输、部署代理和并发停机仍待验证。
+
 ** 历史验证记录（2026-10-22）
 
 - 六个库的源码提交、适用的发布 tag 和递归 gitlink 均与当时基线一致；

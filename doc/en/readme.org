@@ -58,6 +58,37 @@ This is required because some source repositories also contain nested submodules
 
 * Prepare Debian-Based Systems
 
+** Zeta Trader Release workspace
+
+After restoring the system, place compatible =zeta_forge=, =zpp=, =zeta_vault=
+and =zeta_trader= checkouts next to each other. The Trader checkout must consume
+the libpqxx and ClickHouse C++ packages published by Forge. From Forge, run as
+the development user with local =sudo= access:
+
+#+begin_src bash
+python3 common/prepare_debian.py --project zeta_trader
+#+end_src
+
+This prepares Debian build packages, including =libxdo-dev= for Owl's Linux
+desktop link, Node/npm if missing, Conan, Forge
+submodules, the project's Rust components and targets, and the Release native
+dependencies. It then fetches Owl's locked dependencies, runs Trader's
+=doctor=, and configures Trader's native targets in a fresh temporary CMake
+directory before reporting success. After success, run =./zbuild.py rebuild=
+from the Trader checkout.
+Preparing a fresh workspace builds prerequisite libraries and the managed
+Dioxus CLI. The entrypoint targets the default Release build. Keep the CTP
+SDK files in the Trader checkout and restore configuration and data before
+starting its services.
+
+Rerun the same command to update an existing Forge-managed Release prefix.
+When the staged =deps= identity changes, preparation lists the affected
+published Release components, reuses matching stages, and builds the rest.
+Forge publishes the compatible set in one transaction before preparing the
+downstream checkouts.
+
+** Forge host tools and individual toolchains
+
 For private ZetaX environments, the preparation flow can be split into two layers:
 
 1. =zsa= bootstraps the Debian/Ubuntu host environment.

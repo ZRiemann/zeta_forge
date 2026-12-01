@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +11,23 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 
-from zeta_forge import host_toolchains
+from zeta_forge import host_toolchains, rust_commands
+
+
+class RustupDiscoveryTest(unittest.TestCase):
+    def test_rustup_is_found_in_cargo_home_without_a_shell_path_reload(self) -> None:
+        project = SimpleNamespace(toolchain_spec={"channel": "1.97.1"})
+        with tempfile.TemporaryDirectory() as directory:
+            cargo_home = Path(directory) / "cargo"
+            rustup = cargo_home / "bin/rustup"
+            rustup.parent.mkdir(parents=True)
+            rustup.touch(mode=0o755)
+            with mock.patch.dict(os.environ, {"PATH": directory, "CARGO_HOME": str(cargo_home)}):
+                self.assertEqual(host_toolchains.ensure_rustup(), rustup)
+                self.assertEqual(
+                    rust_commands.rustup_command(project, "cargo", "--version"),
+                    [rustup, "run", "1.97.1", "cargo", "--version"],
+                )
 
 
 class RustPreparationTest(unittest.TestCase):

@@ -31,6 +31,8 @@ Forge 在发布前核验暂存产物清单及其外部引用。只有旧完成�
 =./zbuild.py install deps grpc hpx folly --profile release=。缺少依赖记录的
 旧暂存产物需要重新构建。
 发布 HPX 时会从安装后的 CMake 配置中去除 HPX 和随包安装的 Stdexec 的构建目录设置。
+HPX 暂存并发布 Asio、Hwloc 和 Jemalloc 的 Conan CMake 配置，并从自身安装目录加载。
+旧 HPX 暂存产物需要重新暂存以包含这些配置。
 =clean/rebuild= 仅影响一个 profile 下指定的原生构建目录及目标 staging，
 不影响安装内容或共享 Conan/Cargo 缓存。=rebuild= 随后重建所选产物及必要依赖。
 

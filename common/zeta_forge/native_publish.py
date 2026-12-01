@@ -154,6 +154,25 @@ def check_dependencies(owners: dict) -> None:
                     raise RuntimeError(f"Incompatible Conan link dependency {package} for {key} and {other}")
 
 
+def upgrade_dependents(prefix: Path, profile: str, target: str, artifact_id: str) -> tuple[str, ...]:
+    """Find published same-profile consumers affected by replacing an artifact."""
+    owners = transaction.ownership_index(prefix / transaction.STATE_PATH)["owners"]
+    installed = owners.get(f"{profile}:{target}")
+    if installed is None or installed["artifact_id"] == artifact_id:
+        return ()
+
+    affected = {target}
+    pending = [target]
+    while pending:
+        dependency = pending.pop()
+        for owner in owners.values():
+            name = owner["target"]
+            if owner["profile"] == profile and dependency in owner["dependencies"] and name not in affected:
+                affected.add(name)
+                pending.append(name)
+    return tuple(sorted(affected - {target}))
+
+
 def collect_owner(
     selected: SelectedStage, work: Path, prefix: Path, forge_root: Path
 ) -> tuple[dict, dict[str, Path]]:

@@ -185,7 +185,7 @@ class ContractTests(unittest.TestCase):
         self.engine.execute.assert_called_once()
         second.execute.assert_called_once()
 
-    def test_later_preflight_failure_never_acquires_rust_fetch_patch(self) -> None:
+    def test_later_preflight_failure_never_acquires_rust_source_patch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rust = RustEngine(
@@ -195,10 +195,11 @@ class ContractTests(unittest.TestCase):
             marker = root / "patch-acquired"
             second = mock.Mock()
             second.describe.return_value = {}
+            actions = ("fetch", "rebuild")
             project = Project(
                 "two",
-                (Product("crate", "rust", "crate", ("fetch",)),
-                 Product("other", "other", "other", ("fetch",))),
+                (Product("crate", "rust", "crate", actions),
+                 Product("other", "other", "other", actions)),
                 {"rust": rust, "other": second},
                 ("crate", "other"),
             )
@@ -216,9 +217,11 @@ class ContractTests(unittest.TestCase):
                            side_effect=lambda *_: marker.touch()) as acquire,
             ):
                 self.project = project
-                status, output = self.invoke("fetch")
-                self.assertEqual(status, 1)
-                self.assertIn("later engine preflight failed", output)
+                for action in actions:
+                    with self.subTest(action=action):
+                        status, output = self.invoke(action)
+                        self.assertEqual(status, 1)
+                        self.assertIn("later engine preflight failed", output)
                 acquire.assert_not_called()
                 prepare.assert_not_called()
                 execute.assert_not_called()
@@ -235,6 +238,7 @@ class ContractTests(unittest.TestCase):
             existing.parent.mkdir(parents=True)
             existing.write_bytes(b"existing")
             manager = mock.Mock()
+            manager.project.source_patches = ()
             self.project = Project(
                 "fixture", (Product("crate", "rust", "crate", ("rebuild",)),),
                 {"rust": rust}, ("crate",),
@@ -251,12 +255,45 @@ class ContractTests(unittest.TestCase):
                 build.assert_not_called()
             self.assertEqual(existing.read_bytes(), b"existing")
 
+    def test_missing_desktop_libxdo_fails_before_rebuild_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = RustEngine(
+                root, mock.Mock(), {"app": RustTarget("app", root, "dioxus", ("desktop",))}, root / "target",
+            )
+            existing = rust.artifact(request("build"), "app")
+            existing.parent.mkdir(parents=True)
+            existing.write_bytes(b"existing")
+            manager = mock.Mock()
+            manager.project.capabilities = ("dioxus-desktop",)
+            self.project = Project(
+                "fixture", (Product("app", "rust", "app", ("rebuild",)),),
+                {"rust": rust}, ("app",),
+            )
+            with (
+                mock.patch.object(rust, "manager", return_value=manager),
+                mock.patch.object(rust, "prepare") as prepare,
+                mock.patch("zeta_forge.rust_engine.sys.platform", "linux"),
+                mock.patch("zeta_forge.rust_engine.require_command", side_effect=lambda name: name),
+                mock.patch("zeta_forge.rust_engine.run_command", side_effect=[
+                    subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], 1, "", "cannot find -lxdo"),
+                ]) as run,
+            ):
+                status, output = self.invoke("rebuild")
+            self.assertEqual(status, 1)
+            self.assertIn("Install libxdo-dev", output)
+            self.assertEqual(run.call_args.args[0][-1], "-lxdo")
+            prepare.assert_not_called()
+            self.assertEqual(existing.read_bytes(), b"existing")
+
 
 class AdapterTests(unittest.TestCase):
     def test_registered_rust_deliveries_use_existing_cli_and_adapter(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manager = mock.Mock()
+            manager.project.source_patches = ()
             manager.project.capabilities = ("dioxus-web-fullstack",)
             manager.project.catalog.capabilities = {
                 "dioxus-web-fullstack": {"cargo-tool": "dioxus-cli"},
@@ -562,6 +599,7 @@ class AdapterTests(unittest.TestCase):
                 root / "target",
             )
             manager = mock.Mock()
+            manager.project.source_patches = ()
             manager.project.capabilities = ()
             with (
                 mock.patch.object(engine, "manager", return_value=manager),
@@ -572,18 +610,47 @@ class AdapterTests(unittest.TestCase):
                 manager.project.capabilities = ("dioxus-web-fullstack",)
                 engine.preflight(request("doctor"), ("app",))
                 manager.doctor.assert_called_once_with(
-                    application_tools=True, check_cargo_tools=True
+                    capabilities={"dioxus-web-fullstack"}, check_cargo_tools=True
                 )
                 manager.doctor.reset_mock()
                 engine.preflight(request("rebuild"), ("app",))
                 manager.doctor.assert_called_once_with(
-                    application_tools=True, check_cargo_tools=False
+                    capabilities={"dioxus-web-fullstack"}, check_cargo_tools=False, pending_source=True,
                 )
                 manager.project.catalog.capabilities = {
                     "dioxus-web-fullstack": {"cargo-tool": "dioxus-cli"}
                 }
                 engine.prepare(request("rebuild"), ("app",))
                 manager.ensure_cargo_tool.assert_called_once_with("dioxus-cli")
+
+    def test_rebuild_checks_the_selected_rust_capabilities(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager = mock.Mock()
+            manager.project.capabilities = ("dioxus-desktop", "dioxus-web-fullstack")
+            engine = RustEngine(root, mock.Mock(), {
+                "app": RustTarget("app", root, "dioxus", ("desktop", "web")),
+                "site": RustTarget("site", root, "fullstack", ("web",)),
+                "library": RustTarget("library", root),
+            }, root / "target")
+            for names, platform, expected in (
+                (("app",), None, {"dioxus-desktop"}),
+                (("app",), "web", {"dioxus-web-fullstack"}),
+                (("app", "site"), None, {"dioxus-desktop", "dioxus-web-fullstack"}),
+                (("library",), None, set()),
+            ):
+                with (
+                    self.subTest(names=names, platform=platform),
+                    mock.patch.object(engine, "manager", return_value=manager),
+                    mock.patch("zeta_forge.rust_engine.sys.platform", "linux"),
+                    mock.patch("zeta_forge.rust_engine.check_linux_dioxus_desktop") as check_desktop,
+                ):
+                    engine.preflight(request("rebuild", platform=platform), names)
+                    manager.doctor.assert_called_once_with(
+                        capabilities=expected, check_cargo_tools=False, pending_source=True,
+                    )
+                    self.assertEqual(check_desktop.call_count, int("dioxus-desktop" in expected))
+                    manager.doctor.reset_mock()
 
     def test_run_never_builds_and_preserves_cwd(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

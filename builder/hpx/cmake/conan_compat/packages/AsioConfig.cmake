@@ -1,4 +1,8 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../../../build/${CMAKE_BUILD_TYPE}/conan/build/${CMAKE_BUILD_TYPE}/generators/asio-config.cmake")
+if(NOT TARGET asio::asio)
+  include("${CMAKE_CURRENT_LIST_DIR}/ForgeHPXConanPath.cmake")
+  include("${_hpx_conan_generators_dir}/asio-config.cmake")
+  unset(_hpx_conan_generators_dir)
+endif()
 
 set(Asio_FOUND TRUE)
 

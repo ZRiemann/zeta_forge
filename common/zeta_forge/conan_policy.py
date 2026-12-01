@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 MANAGED_BOOST_VERSION = "1.91.0"
+MANAGED_LIBPQ_VERSION = "17.12"
 VERSION_OVERRIDES = {
     "boost": ("ZETA_BOOST_VERSION", MANAGED_BOOST_VERSION),
     "openssl": ("ZETA_OPENSSL_VERSION", "3.6.2"),
@@ -18,6 +19,7 @@ VERSION_OVERRIDES = {
 PINNED_VERSIONS = {
     "asio": "1.38.2",
     "bzip2": "1.0.8",
+    "clickhouse-cpp": "2.6.1",
     "double-conversion": "3.4.0",
     "fast_float": "8.4.0",
     "gflags": "2.3.0",
@@ -26,6 +28,8 @@ PINNED_VERSIONS = {
     "hwloc": "2.15.0",
     "libcurl": "8.23.0",
     "libevent": "2.1.12",
+    "libpq": MANAGED_LIBPQ_VERSION,
+    "libpqxx": "8.0.2",
     "libsodium": "1.0.22",
     "lz4": "1.11.1",
     "snappy": "1.2.1",
@@ -40,7 +44,8 @@ TARGET_DEPENDENCIES = {
     # Downstream Folly config consumers also need its dependencies in the deps prefix.
     "deps": (
         "fmt", "spdlog", "gtest", "sqlite3", "boost", "gflags", "glog",
-        "double-conversion", "fast_float", "libcurl", *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
+        "double-conversion", "fast_float", "libcurl", "libpq", "libpqxx", "clickhouse-cpp",
+        *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
     ),
     "hpx": ("boost", "asio", "hwloc", "jemalloc", *SHARED_TLS_PACKAGES),
     "folly": (
@@ -49,12 +54,14 @@ TARGET_DEPENDENCIES = {
     ),
 }
 STATIC_PACKAGES = frozenset((
+    "clickhouse-cpp", "libpq", "libpqxx",
     "asio", "boost", "bzip2", "double-conversion", "fmt", "gflags", "glog", "hwloc",
     "jemalloc", "libcurl", "libevent", "libsodium", "lz4", "snappy", "sqlite3", "xz_utils", "zstd",
     *SHARED_TLS_PACKAGES,
 ))
 PACKAGE_OPTIONS = {
     "boost": {"header_only": False},
+    "clickhouse-cpp": {"with_openssl": True},
     "glog": {"with_unwind": False},
     "gtest": {"build_gmock": False, "no_main": False},
     "libcurl": {
@@ -65,6 +72,7 @@ PACKAGE_OPTIONS = {
         "with_zlib": True,
     },
     "libevent": {"with_openssl": False},
+    "libpq": {"with_openssl": True, "with_lz4": False},
     "spdlog": {"header_only": True},
 }
 
@@ -73,6 +81,7 @@ PACKAGE_OPTIONS = {
 class NativeConanPolicy:
     requires: tuple[str, ...]
     default_options: dict[str, bool | str]
+    forced: tuple[str, ...] = ()
 
 
 def package_version(package: str, env: Mapping[str, str]) -> str:
@@ -87,11 +96,12 @@ def resolve_policy(
     target: str,
     env: Mapping[str, str],
     boost_reference: str,
+    libpq_reference: str = f"libpq/{MANAGED_LIBPQ_VERSION}",
 ) -> NativeConanPolicy:
     packages = TARGET_DEPENDENCIES[target]
+    references = {"boost": boost_reference, "libpq": libpq_reference}
     requires = tuple(
-        boost_reference if name == "boost" else f"{name}/{package_version(name, env)}"
-        for name in packages
+        references.get(name) or f"{name}/{package_version(name, env)}" for name in packages
     )
     options: dict[str, bool | str] = {
         f"{name}/*:shared": False for name in packages if name in STATIC_PACKAGES
@@ -103,4 +113,5 @@ def resolve_policy(
     if target == "folly":
         # Preserve Folly's independent Boost configuration.
         options["boost/*:zlib"] = False
-    return NativeConanPolicy(requires, options)
+    # The ClickHouse recipe's zstd range predates the Forge 1.6 baseline.
+    return NativeConanPolicy(requires, options, ("zstd",) if target == "deps" else ())

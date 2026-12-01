@@ -604,3 +604,91 @@ See [[file:en/third_party_usage.org::#libcurl-multi][the outbound HTTP and SSE u
 The downstream adapter is the next implementation step. Debug package
 delivery, live HTTP/2 transfer, deployment proxies and concurrent shutdown
 remain open.
+
+* Zeta Trader Release workspace preparation (2026-11-27)
+
+The uncommitted Forge entrypoint =common/prepare_debian.py --project zeta_trader=
+prepares the Debian host, declared Rust components and targets, Forge Release
+packages, zpp and Vault client libraries, and Owl's locked dependencies. It
+finishes with Trader's Release =doctor=. This workflow uses sibling checkouts
+with the Forge-managed PostgreSQL and ClickHouse C++ dependency integration.
+Managed Rust commands can find Rustup under Cargo home in the same shell.
+
+78 focused preparation, Rust, build-contract and native-delivery tests passed.
+The real Forge, zpp, Vault and Trader command plans passed dry-run validation.
+Pin-compatible clean-host execution and the following default Trader Release
+rebuild are the remaining acceptance checks. Delivery version is unset.
+
+Rust build preflight now checks the capabilities of the selected deliverables
+and platforms. The focused suite passed 79 tests after this change. A read-only
+preflight on the current host reached the missing managed Cargo home for the
+default Trader rebuild. An explicit Web rebuild still reported the missing
+Rust 1.97.1 WASM target. No preparation, cleanup or build ran in that check.
+
+On 2026-11-30, the preparation entrypoint gained an upgrade path for an
+existing Forge-managed Release prefix. It refreshes staged =deps=, includes
+affected same-profile owners when the artifact identity changes, validates
+and reuses matching stages, and publishes the compatible set together.
+The isolated publication test covered initial preparation, reuse, an
+interrupted build before publication, a damaged stage, and Debug isolation.
+
+The Forge Python suite ran 205 tests with 204 passing. The Zig import-layer
+test failed on both HEAD and the updated working tree. A read-only check
+against the existing development prefix found that Release gRPC and Folly
+need new stages and Release HPX and NNG already have reusable stages.
+The next acceptance step is to run the explicit preparation entrypoint on
+the development host and confirm Trader's Release doctor and rebuild. This
+check did not run the host preparation, publish to the development prefix,
+or build Trader.
+
+On 2026-12-01, managed Rust build, rebuild and dev gained the same approved
+source repair preparation as fetch. Preparation runs after all preflights and
+before rebuild cleanup. It restores a missing managed Cargo home and
+initializes missing shared Cargo Git and registry directories.
+
+On the development host, an actual locked Owl fetch passed after this change
+and Trader's Release doctor passed both adapters. A Release rebuild invocation
+passed preflight and preparation with engine execution intercepted and version
+sync replaced by a read-only check. The Forge Python suite passed 206 of 207
+tests, with the same Zig import-layer failure. Full Release rebuild acceptance
+remains open.
+
+The installed HPX package now resolves Asio, Hwloc and Jemalloc through
+its staged Conan CMake metadata. The Release preparation entrypoint also
+configures Trader in a fresh temporary CMake directory before reporting
+success. Legacy HPX stages are rebuilt by the preparation flow.
+
+On 2026-12-01, an isolated Release publication configured, linked and ran
+a standalone HPX consumer. Trader also configured against that published
+HPX package. After publication to the development prefix, the workspace
+preparation flow passed with existing host packages, including the Forge,
+zpp and Vault installations, Owl fetch, Release doctor and fresh Trader
+CMake configuration. The Python suite passed 208 of 209 tests with the
+existing Zig import-layer failure. Clean-host APT preparation, the Debug
+HPX build and the full Trader Release rebuild were not exercised.
+
+The Zig version pin now lives in =zig_policy.py=. The installer and native
+adapter import it independently. The two architecture tests, 20 Zig tests
+and full Forge Python suite of 209 tests passed on 2026-12-01.
+
+Trader's Debian host preparation now installs =libxdo-dev= for Owl's
+Linux desktop build. Forge's Linux Desktop preflight checks the actual
+=-lxdo= link before rebuild cleanup. On 2026-12-01, Release doctor
+detected the missing development library, then passed with the Ubuntu
+packages extracted in a temporary directory. A Rust 1.97.1 probe also
+linked and loaded libxdo in that environment. After installing
+=libxdo-dev= and =libxdo3= on the development host, Release doctor and
+the targeted Owl Release build passed. All 210 Forge Python tests passed.
+
+* Native database SDK handoff
+
+- Working-tree delivery adds libpqxx 8.0.2, libpq 17.12 and clickhouse-cpp
+  2.6.1 to =deps=. Forge reuses the pinned ConanCenter PostgreSQL 17.x recipe
+  with the verified 17.12 source and keeps the Forge TLS and compression
+  versions in the graph.
+- On Ubuntu 26.10 amd64, =build deps= and =install deps= passed for Release and
+  Debug using an isolated publication prefix. A CMake consumer linked and
+  executed with each published profile. The focused Conan, publication and
+  OpenSSL unittest run passed 25 checks.
+- Trader consumes the published configs. zsa owns PostgreSQL and ClickHouse
+  server packages and the separate development instance lifecycle.

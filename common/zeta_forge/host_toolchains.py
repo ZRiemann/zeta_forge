@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import urllib.request
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .rust_commands import find_rustup, rustup_install_path
 from .rust_project import load_rust_project, read_project_toml
 
 
@@ -21,30 +21,28 @@ def download(url: str, destination: Path) -> None:
 
 
 def ensure_rustup() -> Path:
-    installed = shutil.which("rustup")
-    if installed:
-        return Path(installed)
-    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
-    rustup = cargo_home / "bin/rustup"
-    if not os.access(rustup, os.X_OK):
-        with TemporaryDirectory(prefix="forge-rustup-") as temporary:
-            installer = Path(temporary) / "rustup-init.sh"
-            download("https://sh.rustup.rs", installer)
-            subprocess.run(
-                [
-                    "sh",
-                    installer,
-                    "-y",
-                    "--profile",
-                    "minimal",
-                    "--default-toolchain",
-                    "none",
-                    "--no-modify-path",
-                ],
-                check=True,
-            )
-    if not os.access(rustup, os.X_OK):
-        raise RuntimeError(f"rustup is unavailable after installation at {rustup}")
+    rustup = find_rustup()
+    if rustup is not None:
+        return rustup
+    with TemporaryDirectory(prefix="forge-rustup-") as temporary:
+        installer = Path(temporary) / "rustup-init.sh"
+        download("https://sh.rustup.rs", installer)
+        subprocess.run(
+            [
+                "sh",
+                installer,
+                "-y",
+                "--profile",
+                "minimal",
+                "--default-toolchain",
+                "none",
+                "--no-modify-path",
+            ],
+            check=True,
+        )
+    rustup = find_rustup()
+    if rustup is None:
+        raise RuntimeError(f"rustup is unavailable after installation at {rustup_install_path()}")
     return rustup
 
 

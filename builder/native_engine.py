@@ -24,6 +24,9 @@ class NativeBuilder(Protocol):
     conan_root: Path
     repo_config: RepoConfig
 
+    @property
+    def source_dir(self) -> Path: ...
+
     def validate(self) -> None: ...
 
 
@@ -71,9 +74,11 @@ class NativeOptions:
 
 
 class NativeEngine:
-    def __init__(self, script_path: Path, registrations: tuple[NativeTarget, ...]) -> None:
+    def __init__(
+        self, script_path: Path, registrations: tuple[NativeTarget, ...], *, config: RepoConfig | None = None,
+    ) -> None:
         self.root = script_path.resolve().parent
-        self.config = load_repo_config(script_path)
+        self.config = config if config is not None else load_repo_config(script_path)
         self.targets = tuple(registration.spec for registration in registrations)
         self.registrations = {registration.spec.name: registration for registration in registrations}
 
@@ -129,15 +134,19 @@ class NativeEngine:
             references = native_artifacts.external_references(
                 candidate, name, plan.native_profile, conan, rapidjson
             )
-            sources = [native_artifacts.source_identity(self.root, self.config.env)]
-            if source != self.root:
-                sources.append(native_artifacts.source_identity(source, self.config.env))
             receipt = native_artifacts.make_receipt(
                 candidate, name, plan.profile,
-                sources=sources, conan=conan, references=references, dependencies=dependencies,
+                sources=self._source_identities(source), conan=conan,
+                references=references, dependencies=dependencies,
             )
             native_artifacts.promote(candidate, stage, work / "old-stage", receipt)
             log("I", f"staged target={name} profile={plan.profile} build={receipt['build_id'][:12]}")
+
+    def _source_identities(self, source: Path) -> list[dict]:
+        sources = [native_artifacts.source_identity(self.root, self.config.env)]
+        if source != self.root:
+            sources.append(native_artifacts.source_identity(source, self.config.env))
+        return sources
 
     def builder(self, request: Request, name: str) -> NativeBuilder:
         prefix = self.staging(request, name)
@@ -187,18 +196,75 @@ class NativeEngine:
             if name in plan.conan_scope:
                 require_command("conan")
 
+    def _publish_plan(self, plan: NativePlan) -> None:
+        native_publish.publish(
+            self.config.install_prefix, plan.root,
+            tuple((name, plan.profile, plan.staging(name)) for name in plan.publish_scope),
+            required_dependencies={
+                name: self.registrations[name].spec.prerequisites
+                for name in plan.publish_scope
+            },
+        )
+
+    def prepare_install(self, request: Request, names: tuple[str, ...]) -> None:
+        """Refresh shared deps and publish a compatible workspace as one transaction."""
+        deps_plan = self.plan(request, ("deps",))
+        self.preflight(request, ("deps",))
+        # Another build must not replace a stage between planning and publication.
+        with self.stage_locks(request.profile, tuple(self.registrations)):
+            log("I", f"refresh staged deps profile={request.profile}")
+            self.stage_build(request, deps_plan, "deps")
+            deps = self.require_built(request, "deps")
+            affected = native_publish.upgrade_dependents(
+                self.config.install_prefix, request.profile, "deps", deps["artifact_id"],
+            )
+            build_plan = self.plan(request, (*names, "deps", *affected))
+            install_plan = self.plan(replace(request, action="install"), build_plan.order)
+            log(
+                "I", f"prepare profile={request.profile} prefix={self.config.install_prefix} "
+                f"publish={' '.join(install_plan.order)} affected={' '.join(affected) or 'none'}",
+            )
+            self.preflight(request, build_plan.order)
+            artifacts = {"deps": deps["artifact_id"]}
+            for name in build_plan.order:
+                if name == "deps":
+                    continue
+                expected = {
+                    dependency: artifacts[dependency]
+                    for dependency in self.registrations[name].spec.prerequisites
+                }
+                receipt = self._stage_for_preparation(request, build_plan, name, expected)
+                artifacts[name] = receipt["artifact_id"]
+            self._publish_plan(install_plan)
+
+    def _stage_for_preparation(
+        self, request: Request, plan: NativePlan, name: str, dependencies: dict[str, str],
+    ) -> dict:
+        stage = plan.staging(name)
+        if self.build_stamp(request, name).exists():
+            try:
+                receipt = native_artifacts.require_receipt(stage, name, plan.profile)
+            except (OSError, RuntimeError) as error:
+                log("I", f"restage target={name} profile={plan.profile}: {error}")
+            else:
+                if receipt["dependencies"] == dependencies:
+                    sources = self._source_identities(self.builder(request, name).source_dir)
+                    # A dirty upstream checkout can change while retaining the same commit.
+                    if (
+                        sources == receipt["sources"]
+                        and all(identity["revision"] is not None for identity in sources)
+                        and all(identity["dirty"] is False for identity in sources[1:])
+                    ):
+                        log("I", f"reuse staged target={name} profile={plan.profile}")
+                        return receipt
+        self.stage_build(request, plan, name)
+        return self.require_built(request, name)
+
     def execute(self, request: Request, names: tuple[str, ...]) -> None:
         plan = self.plan(request, names)
         if plan.install_prefix is not None:
             with self.stage_locks(plan.profile, plan.publish_scope):
-                native_publish.publish(
-                    plan.install_prefix, plan.root,
-                    tuple((name, plan.profile, plan.staging(name)) for name in plan.publish_scope),
-                    required_dependencies={
-                        name: self.registrations[name].spec.prerequisites
-                        for name in plan.publish_scope
-                    },
-                )
+                self._publish_plan(plan)
             return
         with self.stage_locks(plan.profile, (*plan.clean_scope, *plan.build_scope)):
             for name in plan.clean_scope:

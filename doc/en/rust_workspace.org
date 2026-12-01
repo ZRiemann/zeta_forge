@@ -72,7 +72,10 @@ and validation boundaries.
 
 =dioxus-desktop= requires approved Dioxus and checks the matching Dioxus CLI.
 =dioxus-web-fullstack= additionally checks the selected toolchain's
-=wasm32-unknown-unknown= target. Projects own their application feature composition,
+=wasm32-unknown-unknown= target. Build preflight and project =doctor= check the
+capabilities of the selected deliverables and platforms. Host preparation
+installs targets for all capabilities declared by the project.
+Projects own their application feature composition,
 such as =dioxus/web=, =dioxus/server= and =dioxus/fullstack=.
 To omit release DWARF symbols for a Web project, set
 =RustTarget(..., web_release_debug_symbols=False)= in its build definition.
@@ -393,17 +396,18 @@ per-window WebContext, storage/protocol behavior and bridge identity.
 
 The Forge-owned JSON recipe under =rust/patches/= binds the official published
 Wry 0.53.5 archive SHA-256, exact replacement and complete resulting source-tree
-SHA-256. The existing =./zbuild.py fetch <deliverable>= prepares sources under
-Forge's ignored =build/rust/source-patches/=, using a checksum-matching cached
-archive or the official crates.io download. It never edits registry source
-caches, vendor checkouts or installed libraries. Checks/doctor verify existing
-sources without downloads or source regeneration; missing/changed content fails
-with an explicit fetch instruction. A modified tree is preserved and rejected,
-including by fetch; investigate and move it aside explicitly before recreating.
+SHA-256. =build=, =rebuild=, =dev= and =fetch= prepare the declared source repair
+and generated Cargo home after all preflights, before any build or rebuild
+cleanup. Missing sources are prepared under Forge's ignored
+=build/rust/source-patches/= from a checksum-matching cached archive or the
+official crates.io download. =check=, =test= and =doctor= verify existing
+source repairs. A modified tree is preserved and rejected by every action that
+uses it. Investigate and move it aside explicitly before recreating it.
 
 Opted-in consumers use a generated private Cargo home with only the approved
 source patch. Its config includes an existing user =config.toml= from its original
-location, and shares cache directories/locks through checked links. The parent
+location, and shares cache directories and locks through checked links.
+Preparation initializes missing Git and registry cache directories. The parent
 shell's Cargo home and proxy environment are preserved. Legacy =config= and
 source/patch/paths/include overrides in user or ancestor configuration are
 rejected for repaired consumers. This first integration is validated on Linux;

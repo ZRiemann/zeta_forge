@@ -57,6 +57,30 @@ git submodule update --init --recursive
 
 * Debian 系系统准备
 
+** Zeta Trader Release 工作区
+
+系统恢复后，将兼容的 =zeta_forge=、=zpp=、=zeta_vault= 和 =zeta_trader= 检出为兄弟目录。
+Trader 需要使用 Forge 发布的 libpqxx 和 ClickHouse C++ 包。由具有本地 =sudo= 权限的
+开发用户在 Forge 目录执行一次：
+
+#+begin_src bash
+python3 common/prepare_debian.py --project zeta_trader
+#+end_src
+
+入口准备 Debian 构建软件包（含 Owl Linux 桌面链接所需的 =libxdo-dev=）、
+缺失的 Node/npm、Conan、Forge 子模块、项目声明的 Rust
+组件和目标，以及 Release 原生依赖，再获取 Owl 锁定的依赖并运行 Trader 的 =doctor=。
+准备脚本还会在临时构建目录执行 Trader 的原生 CMake 配置，验证成功后才报告就绪。
+随后可进入 Trader 运行 =./zbuild.py rebuild=。全新工作区准备会构建依赖库和受管的
+Dioxus CLI。此入口面向默认 Release 构建。CTP SDK 文件保存在 Trader 检出中，运行配置
+和数据在启动服务之前恢复。
+
+已有 Forge 管理的 Release 安装前缀也可重新执行同一命令。当暂存的 =deps= 产物标识变化时，
+准备流程会列出受影响的已发布 Release 组件，复用匹配的暂存产物，补建其余组件。
+Forge 在一次事务中发布相互兼容的组件，然后继续准备下游项目。
+
+** Forge 宿主机工具和单项工具链
+
 在私有 ZetaX 环境中，环境准备可以拆成两层：
 
 1. =zsa= 负责 Debian/Ubuntu 宿主机环境 bootstrap。

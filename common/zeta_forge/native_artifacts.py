@@ -242,6 +242,10 @@ def require_receipt(stage: Path, target: str, profile: str) -> dict:
         raise RuntimeError(f"Unsupported or mismatched native build receipt: {path}")
     if receipt.get("entries") != inventory(stage):
         raise RuntimeError(f"Native stage contents differ from the build receipt: {stage}")
+    if target == "hpx" and receipt.get("conan"):
+        package = stage / "lib/cmake/HPX/forge-deps"
+        if any(not (package / f"{name}-config.cmake").is_file() for name in ("asio", "hwloc", "jemalloc")):
+            raise RuntimeError(f"HPX stage lacks its exported Conan package configurations: {stage}")
     external = receipt.get("external")
     if not isinstance(external, list):
         raise RuntimeError(f"Malformed native external reference inventory: {path}")

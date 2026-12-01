@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
+from typing import Sequence
 
+from zeta_forge.build_ops import destdir_path
 from zeta_forge.conan_session import ForgeConanProjectBuilder
 from zeta_forge.process import CommandError, run_command
 
@@ -50,6 +53,39 @@ class HpxBuilder(ForgeConanProjectBuilder):
     def configure_dependencies(self) -> list[Path]:
         compat_dir = self.script_dir / "cmake" / "conan_compat" / "packages"
         return [*super().configure_dependencies(), *sorted(compat_dir.glob("*.cmake"))]
+
+    def install(
+        self, components: Sequence[str] = (), *, prefix: Path | None = None, destdir: Path | None = None,
+    ) -> None:
+        super().install(components, prefix=prefix, destdir=destdir)
+        if destdir is None:
+            return
+
+        package = destdir_path(destdir, prefix or self.repo_config.install_prefix) / "lib/cmake/HPX"
+        private = package / "forge-deps"
+        private.mkdir()
+        compat = self.script_dir / "cmake/conan_compat/packages"
+        shutil.copy2(self.conan_generators_dir / "cmakedeps_macros.cmake", private)
+        shutil.copy2(compat / "ForgeHPXConanPath.cmake", private)
+        for name, module, find in (
+            ("Asio", "HPX_SetupAsio.cmake", "find_package(Asio 1.12.0)"),
+            ("Hwloc", "HPX_FindHwloc.cmake", "find_package(Hwloc)"),
+            ("Jemalloc", "HPX_SetupAllocator.cmake", "find_package(Jemalloc)"),
+        ):
+            lower = name.lower()
+            shutil.copy2(compat / f"{name}Config.cmake", private)
+            for pattern in (f"{lower}-*.cmake", f"{lower}Targets.cmake"):
+                for source in sorted(self.conan_generators_dir.glob(pattern)):
+                    shutil.copy2(source, private)
+            if not (private / f"{lower}-config.cmake").is_file():
+                raise RuntimeError(f"HPX Conan package configuration is missing for {name}")
+
+            script = package / module
+            contents = script.read_text(encoding="utf-8")
+            if contents.count(find) != 1:
+                raise RuntimeError(f"HPX dependency lookup changed in {module}: {find}")
+            lookup = f'include("${{CMAKE_CURRENT_LIST_DIR}}/forge-deps/{name}Config.cmake")'
+            script.write_text(contents.replace(find, lookup), encoding="utf-8")
 
     def configure_command(self) -> list[object]:
         source_commit = self.source_git_commit

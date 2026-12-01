@@ -54,6 +54,7 @@ NNG 由 Forge 管理源码、构建和安装；Cargo 继续禁用 vendored NNG�
 * 应用能力与工具
 
 =dioxus-desktop= 要求 workspace 采用已批准的 Dioxus，并检查匹配版本的 Dioxus CLI。=dioxus-web-fullstack= 另外检查所选 Rust 工具链的 =wasm32-unknown-unknown= target。业务项目自行选择 =dioxus/web=、=dioxus/server=、=dioxus/fullstack= 等应用 feature。
+构建预检和项目的 =doctor= 按本次选定的交付项和平台检查能力。宿主机准备仍安装项目声明的全部能力所需的 Rust 目标。
 Web 项目如需在 release 构建中去掉 DWARF 调试符号，可在项目构建定义中设置 =RustTarget(..., web_release_debug_symbols=False)=。Forge 此时向 Dioxus release build 传入 =--debug-symbols false=；其他目标及 debug profile 保持 Dioxus 默认值。
 
 Cargo 工具按工具链、名称、版本隔离在 =${ZETA_INSTALL_PREFIX}/share/zeta_forge/rust-tools/<channel>/<tool>/<version>/bin=，不回退全局 =PATH=。=doctor= 只读检查并在缺失时报告路径。所选 Rust 交付项需要的工具缺失或版本不符时，=check=、=build=、=rebuild=、=test=、=dev= 和 =fetch= 使用固定工具链与 =--locked= 安装 Forge 批准的版本。工具准备在全部预检完成后、构建及 rebuild 清理前执行；安装需要访问 crate registry，失败时不清理项目构建产物。通过消费项目准备所选工具：
@@ -287,13 +288,15 @@ Cargo patch、路径覆盖或依赖升级。修补将 Wry GTK IPC 回调持有�
 释放后回调安全返回；保留原有逐窗口 WebContext、存储/协议行为和桥接身份。
 
 =rust/patches/= 下的 Forge JSON 配方固定官方 Wry 0.53.5 发布包 SHA-256、精确替换及
-完整修补源码树 SHA-256。现有 =./zbuild.py fetch <deliverable>= 将源码准备到 Forge
-忽略的 =build/rust/source-patches/=，复用校验匹配的缓存发布包或访问 crates.io 官方下载。
-不修改 registry 源码缓存、vendor checkout 或安装库。check/doctor 只验证现有源码，不下载或
-重新生成；缺失、改动或符号链接均拒绝。fetch 也保留并拒绝已改动的源码树，需调查后显式移走再准备。
+完整修补源码树 SHA-256。=build=、=rebuild=、=dev= 和 =fetch= 在所有预检完成后，
+构建或清理之前准备已声明的源码修补及生成的 Cargo home。缺失源码准备到 Forge 忽略的
+=build/rust/source-patches/=，复用校验匹配的缓存发布包或访问 crates.io 官方下载。
+=check=、=test= 和 =doctor= 验证现有修补源码。使用该源码的命令会保留并拒绝已改动的
+源码树，需调查后显式移走再准备。
 
 启用项目使用生成的私有 Cargo home，其中只包含批准的修补，并从原位置 include 用户
-=config.toml=，通过受校验链接共享缓存和锁；父 shell 的 Cargo home 与代理环境不变。
+=config.toml=，通过受校验链接共享缓存和锁。准备时会初始化缺失的 Git 和 registry 缓存目录。
+父 shell 的 Cargo home 与代理环境不变。
 旧式 =config=，以及用户或祖先配置中的 source/patch/paths/include 覆盖会被拒绝。
 本次只验证 Linux，其他主机的源码准备未验收；固定 Cargo 1.97.1 的 config include 已核实。
 

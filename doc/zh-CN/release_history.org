@@ -5,6 +5,21 @@
 
 * 发布历史
 
+** v1.31.0 - 2026-12-01T01:17:15Z
+:PROPERTIES:
+:CUSTOM_ID: v1.31.0
+:END:
+
+*** 变更
+- 新增 Zeta Trader Release 工作区的 Debian 准备入口，发布兼容的原生包、获取 Owl 依赖、运行 Trader doctor 并在新目录中验证 CMake 配置。
+- Forge deps 发布 libpqxx 8.0.2、libpq 17.12 和 clickhouse-cpp 2.6.1。HPX 包随附 Asio、Hwloc 和 Jemalloc 的 Conan CMake 元数据。
+- 托管 build、rebuild 和 dev 在执行前准备获准的 Rust 源码修复。按所选交付目标检查 Rust 能力，并验证 Linux 桌面构建能链接 libxdo。
+- 宿主机准备与构建适配器共用 Zig 版本约束。
+
+*** 验证
+- 此前已通过 210 项 Forge Python 测试、Owl 定向 Release 构建，以及隔离环境下数据库 SDK 的 Release 和 Debug 交付。见 [[file:../project_progress.org][项目进展]]。
+- 已检查暂存差异的空白格式。本次提交未运行测试或构建。干净宿主机准备、Debug HPX 和完整的 Trader Release rebuild 仍待验证。
+
 ** v1.30.0 - 2026-11-27T06:27:34Z
 :PROPERTIES:
 :CUSTOM_ID: v1.30.0

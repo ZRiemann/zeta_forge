@@ -208,7 +208,7 @@ Suggested next steps:
 """.rstrip()
         )
 
-    def run(self) -> None:
+    def run(self, *, extra_packages: tuple[str, ...] = ()) -> None:
         validate_debian_platform()
         print("==> Updating apt package index")
         self._run_apt("update")
@@ -225,6 +225,10 @@ Suggested next steps:
         print("==> Installing Python tooling")
         self.apt_install(self.python_packages)
 
+        if extra_packages:
+            print("==> Installing project development packages")
+            self.apt_install(list(extra_packages))
+
         print("==> Ensuring ~/.local/bin is on PATH")
         self.ensure_user_local_bin_on_path()
 
@@ -236,5 +240,3 @@ Suggested next steps:
 
         print("==> Initializing repository submodules")
         self.update_submodules()
-
-        self.print_summary()

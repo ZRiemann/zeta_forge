@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import os
-import shutil
 import sys
+from collections.abc import Collection
 from pathlib import Path
 
 from .config import RepoConfig
 from .process import run_command
-from .rust_commands import rustup_command, with_manifest
+from .rust_commands import require_rustup, rustup_command, with_manifest
 from .rust_environment import native_environment as native_environment
 from .rust_governance import locked_dependency_report as locked_dependency_report
 from .rust_governance import own_manifests as own_manifests
@@ -47,7 +47,7 @@ class RustWorkspaceManager:
 
     def doctor(
         self, *, application_tools: bool = True, check_cargo_tools: bool = True,
-        pending_source: bool = False,
+        pending_source: bool = False, capabilities: Collection[str] | None = None,
     ) -> int:
         self.validate()
         for program in ("rustc", "cargo", "rustfmt", "clippy-driver"):
@@ -65,7 +65,8 @@ class RustWorkspaceManager:
                 )
         required_cargo_tools: set[str] = set()
         required_rust_targets: set[str] = set()
-        for name in self.project.capabilities if application_tools else ():
+        selected_capabilities = self.project.capabilities if capabilities is None else capabilities
+        for name in selected_capabilities if application_tools else ():
             requirements = self.project.catalog.capabilities[name]
             required_cargo_tools.add(str(requirements["cargo-tool"]))
             required_rust_targets.update(requirements.get("rust-targets", ()))
@@ -163,21 +164,17 @@ class RustWorkspaceManager:
         specification = project_cargo_tool(self.project, name)
         expected_version = str(specification["version"])
         tool_root = self.cargo_tool_root(name, expected_version)
-        cargo = shutil.which("cargo")
-        if cargo is None:
-            raise RuntimeError("Required command not found on PATH: cargo")
         repair = tool_repair(self.repo_config.forge_root, specification)
         if repair:
             install_repaired_tool(
                 repair, str(self.project.toolchain_spec["channel"]),
-                str(specification["executable"]), tool_root, cargo,
+                str(specification["executable"]), tool_root, self.tool_command("cargo"),
                 self.repo_config.forge_root, self.repo_config.env,
             )
             return self.require_cargo_tool(name)
         run_command(
             [
-                cargo,
-                f"+{self.project.toolchain_spec['channel']}",
+                *self.tool_command("cargo"),
                 "install",
                 name,
                 "--version",
@@ -193,12 +190,9 @@ class RustWorkspaceManager:
         return self.require_cargo_tool(name)
 
     def require_rust_target(self, target: str) -> None:
-        rustup = shutil.which("rustup")
-        if rustup is None:
-            raise RuntimeError("Required Rust toolchain manager not found on PATH: rustup")
         channel = self.project.toolchain_spec["channel"]
         completed = run_command(
-            [rustup, "target", "list", "--toolchain", channel, "--installed"],
+            [require_rustup(), "target", "list", "--toolchain", channel, "--installed"],
             cwd=self.project.workspace_dir,
             check=False,
             capture_output=True,

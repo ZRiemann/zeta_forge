@@ -2,6 +2,20 @@
 
 [[file:doc/en/readme.org][Back to Documentation]] | [[file:doc/zh-CN/build.org][Chinese Version]]
 
+* Database client SDK
+
+Forge =deps= publishes the native CMake configs for libpqxx 8.0.2, libpq 17.12
+and clickhouse-cpp 2.6.1 per profile. Build and explicitly publish the selected
+profile before configuring Trader. The PostgreSQL package uses the checked
+17.12 upstream source and the pinned 17.x ConanCenter recipe. The ClickHouse
+recipe uses the Forge OpenSSL, LZ4 and Zstd baseline. Runtime database versions
+and server installation are managed by zsa.
+
+#+begin_src sh
+./zbuild.py build deps --profile release
+./zbuild.py install deps --profile release
+#+end_src
+
 * Unified build contract
 
 =./zbuild.py <command> [deliverable ...] [--profile release|debug]= defaults to release
@@ -36,7 +50,9 @@ To migrate a prefix with the old bundled libraries, run
 =./zbuild.py install deps grpc hpx folly --profile release=. Older stages
 without the required receipts must be rebuilt before publication.
 HPX publication removes build-tree settings for HPX and its bundled Stdexec
-from the installed CMake configuration.
+from the installed CMake configuration. The HPX package stages the Conan
+CMake metadata for Asio, Hwloc and Jemalloc and uses it from its installed
+configuration. Restage older HPX builds to add this metadata.
 =clean/rebuild= affect the named native
 build directories and target staging for one profile, not installations or shared
 Conan/Cargo caches. =rebuild= then rebuilds selected outputs and required dependencies.

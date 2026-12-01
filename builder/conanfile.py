@@ -21,8 +21,12 @@ class ForgeNativeConan(ConanFile):
     settings = "os", "arch", "compiler", "build_type"
     generators = "CMakeDeps", "CMakeToolchain"
     exports = "native-policy.json"
-    requires = tuple(policy["requires"])
     default_options = policy["default_options"]
+
+    def requirements(self):
+        forced = policy.get("forced", ())
+        for reference in policy["requires"]:
+            self.requires(reference, force=reference.split("/", 1)[0] in forced)
 
     def layout(self):
         cmake_layout(self)

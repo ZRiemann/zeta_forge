@@ -91,8 +91,8 @@ class CargoToolRepairTests(unittest.TestCase):
         return subprocess.CompletedProcess(command, 0, stdout="sample 1.2.3\n", stderr="")
 
     def install(self) -> None:
-        install_repaired_tool(self.repair, "1.97.1", "sample", self.tool_root, "cargo",
-                              self.forge, self.environment)
+        install_repaired_tool(self.repair, "1.97.1", "sample", self.tool_root,
+                              ("rustup", "run", "1.97.1", "cargo"), self.forge, self.environment)
 
     def test_recipe_is_exact_version_bound_and_rejects_unsafe_or_unknown_data(self) -> None:
         self.assertIsNone(tool_repair(self.forge, {"name": "ordinary"}))
@@ -212,7 +212,7 @@ class CargoToolRepairTests(unittest.TestCase):
             with self.assertRaises(CargoToolUnavailable):
                 self.manager.require_cargo_tool("sample-cli")
             download.assert_not_called()
-        with (mock.patch("zeta_forge.rust_workspace.shutil.which", return_value="cargo"),
+        with (mock.patch("zeta_forge.rust_commands.find_rustup", return_value=Path("/rustup")),
               mock.patch("zeta_forge.rust_tool_patches.run_command", side_effect=self.fake_build) as build,
               mock.patch("zeta_forge.rust_workspace.run_command", side_effect=self.fake_build)):
             first = self.manager.ensure_cargo_tool("sample-cli")

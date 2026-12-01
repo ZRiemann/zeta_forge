@@ -128,6 +128,15 @@ class NativePublishTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, f"Unresolved Forge.*{config}"):
             self.install(self.stage("hpx", files))
 
+    def test_hpx_stage_without_its_conan_configs_must_be_restaged(self) -> None:
+        stage = self.stage("hpx", {"lib/cmake/HPX/HPXConfig.cmake": b"# Legacy HPX export\n"})
+        write_json(stage[2] / RECEIPT_NAME, make_receipt(
+            stage[2], "hpx", "release", sources=[], conan={"graph": []}, references=[], dependencies={},
+        ))
+        with self.assertRaisesRegex(RuntimeError, "HPX stage lacks its exported Conan package configurations"):
+            self.install(stage)
+        self.assertFalse((self.prefix / "lib/cmake/HPX/HPXConfig.cmake").exists())
+
     def test_install_rolls_back_before_and_during_receipt_commit(self) -> None:
         for failure_path in ("lib/a", "share/zeta_forge/native/owners.json"):
             with self.subTest(failure_path=failure_path):

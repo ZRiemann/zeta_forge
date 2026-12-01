@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "common"))
 
 from test_build_contract import request
+from zeta_forge import native_artifacts, native_transaction
 from zeta_forge.build_cli import Product, Project, cli, select
 from zeta_forge.build_ops import destdir_path, relocate_installed_metadata
 from zeta_forge.cmake_builder import CMakeProjectBuilder, CommonBuildArgs
@@ -178,6 +179,95 @@ class GrpcPackageTests(unittest.TestCase):
 
 
 class NativeDeliveryTests(unittest.TestCase):
+    def test_workspace_preparation_upgrades_only_affected_published_targets(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="zbuild-prepare-") as directory:
+            engine = ForgeEngine(ROOT / "zbuild.py")
+            engine.root = Path(directory)
+            prefix = engine.root / "published"
+            engine.config = replace(engine.config, install_prefix=prefix)
+            source = {"path": str(engine.root), "revision": "fixture", "dirty": False}
+
+            def stage(name: str, content: str, profile: str = "release") -> None:
+                build = request("build", profile)
+                path = engine.staging(build, name)
+                path.mkdir(parents=True, exist_ok=True)
+                (path / f"{profile}-{name}.a").write_text(content, encoding="utf-8")
+                dependencies = {
+                    dep: engine.require_built(build, dep)["artifact_id"]
+                    for dep in engine.registrations[name].spec.prerequisites
+                }
+                receipt = make_receipt(
+                    path, name, profile, sources=[source], conan=None, references=[], dependencies=dependencies,
+                )
+                write_json(engine.build_stamp(build, name), receipt)
+
+            stage("deps", "old debug deps", "debug")
+            stage("grpc", "old debug grpc", "debug")
+            engine.execute(request("install", "debug"), ("deps", "grpc"))
+            stage("grpc", "unpublished debug grpc", "debug")
+
+            # Keep an unselected stage even when preparing a fresh Release prefix.
+            build = request("build")
+            stage("deps", "old release deps")
+            stage("folly", "old release folly")
+            stage("grpc", "old release grpc")
+
+            def stage_build(build_request, _plan, name):
+                stage(name, f"{deps_content} {name}", build_request.profile)
+
+            with (
+                mock.patch.object(engine, "preflight"),
+                mock.patch.object(engine, "builder", return_value=SimpleNamespace(source_dir=engine.root)),
+                mock.patch.object(native_artifacts, "source_identity", return_value=source),
+                mock.patch.object(engine, "stage_build", side_effect=stage_build) as built,
+                mock.patch.object(engine, "_publish_plan", wraps=engine._publish_plan) as published,
+            ):
+                base_targets = ("deps", "hpx", "nng")
+                deps_content = "old release"
+                engine.prepare_install(build, base_targets)
+                self.assertEqual([call.args[2] for call in built.call_args_list], list(base_targets))
+                self.assertEqual(published.call_args.args[0].publish_scope, base_targets)
+                self.assertFalse((prefix / "release-folly.a").exists())
+                engine.execute(request("install"), ("grpc", "folly"))
+                previous = (prefix / native_transaction.STATE_PATH / "owners.json").read_bytes()
+
+                deps_content = "new release"
+                stage("deps", f"{deps_content} deps")
+                stage("hpx", "already staged HPX with the new deps")
+                old_folly = engine.staging(build, "folly") / "release-folly.a"
+                old_folly.write_text("damaged stage", encoding="utf-8")
+
+                def fail_grpc(build_request, plan, name):
+                    if name == "grpc":
+                        raise RuntimeError("build failed before publication")
+                    stage_build(build_request, plan, name)
+
+                built.side_effect = fail_grpc
+                with self.assertRaisesRegex(RuntimeError, "build failed before publication"):
+                    engine.prepare_install(build, base_targets)
+                self.assertEqual((prefix / native_transaction.STATE_PATH / "owners.json").read_bytes(), previous)
+
+                built.reset_mock()
+                built.side_effect = stage_build
+                published.reset_mock()
+                engine.prepare_install(build, base_targets)
+                self.assertEqual([call.args[2] for call in built.call_args_list], ["deps", "grpc", "folly"])
+                published.assert_called_once()
+                self.assertEqual(
+                    published.call_args.args[0].publish_scope, ("deps", "grpc", "hpx", "folly", "nng"),
+                )
+                self.assertEqual((prefix / "release-deps.a").read_text(), "new release deps")
+                self.assertEqual((prefix / "release-hpx.a").read_text(), "already staged HPX with the new deps")
+                self.assertEqual((prefix / "release-grpc.a").read_text(), "new release grpc")
+                self.assertEqual((prefix / "release-folly.a").read_text(), "new release folly")
+                self.assertEqual((prefix / "debug-grpc.a").read_text(), "old debug grpc")
+
+                built.reset_mock()
+                published.reset_mock()
+                engine.prepare_install(build, base_targets)
+                self.assertEqual([call.args[2] for call in built.call_args_list], ["deps"])
+                self.assertEqual(published.call_args.args[0].publish_scope, base_targets)
+
     def test_grpc_requires_external_proto_submodule(self) -> None:
         with tempfile.TemporaryDirectory(prefix="grpc-source-") as directory:
             source = Path(directory)

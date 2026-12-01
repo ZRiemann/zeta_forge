@@ -191,10 +191,12 @@ class RustWorkspaceTests(unittest.TestCase):
             manager = self.manager(root)
             tool_root = manager.cargo_tool_root("dioxus-cli", "0.7.10")
             self.assertIn("rust-tools/1.97.1/dioxus-cli/0.7.10", str(tool_root))
-            with mock.patch("zeta_forge.rust_workspace.shutil.which") as which:
-                with self.assertRaisesRegex(RuntimeError, "missing or not executable"):
-                    manager.require_cargo_tool("dioxus-cli")
-                which.assert_not_called()
+            with (
+                mock.patch("shutil.which") as which,
+                self.assertRaisesRegex(RuntimeError, "missing or not executable"),
+            ):
+                manager.require_cargo_tool("dioxus-cli")
+            which.assert_not_called()
             executable = tool_root / "bin" / "dx"
             executable.parent.mkdir(parents=True)
             executable.write_text("", encoding="utf-8")
@@ -229,12 +231,13 @@ class RustWorkspaceTests(unittest.TestCase):
                 )
 
             with (
-                mock.patch("zeta_forge.rust_workspace.shutil.which", return_value="/cargo"),
+                mock.patch("zeta_forge.rust_commands.find_rustup", return_value=Path("/rustup")),
                 mock.patch("zeta_forge.rust_workspace.run_command", side_effect=run),
             ):
                 self.assertEqual(manager.ensure_cargo_tool("dioxus-cli"), str(executable))
                 self.assertEqual(manager.ensure_cargo_tool("dioxus-cli"), str(executable))
                 self.assertEqual(len(installs), 1)
+                self.assertEqual(installs[0][:5], ["/rustup", "run", "1.97.1", "cargo", "install"])
                 self.assertIn("--locked", installs[0])
                 self.assertIn("--force", installs[0])
                 self.assertEqual(installs[0][-1], str(executable.parent.parent))
@@ -248,31 +251,39 @@ class RustWorkspaceTests(unittest.TestCase):
             self.create_project(root)
             manager = self.manager(root)
             with (
-                mock.patch("zeta_forge.rust_workspace.shutil.which", return_value="/cargo"),
+                mock.patch("zeta_forge.rust_commands.find_rustup", return_value=Path("/rustup")),
                 mock.patch("zeta_forge.rust_workspace.run_command", side_effect=RuntimeError("install failed")),
+                self.assertRaisesRegex(RuntimeError, "install failed"),
             ):
-                with self.assertRaisesRegex(RuntimeError, "install failed"):
-                    manager.ensure_cargo_tool("dioxus-cli")
+                manager.ensure_cargo_tool("dioxus-cli")
 
     def test_web_target_and_desktop_capability(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.create_project(root)
+            config = root / "zeta-rust.toml"
+            config.write_text(config.read_text(encoding="utf-8").replace(
+                '["dioxus-web-fullstack"]', '["dioxus-desktop", "dioxus-web-fullstack"]',
+            ), encoding="utf-8")
             manager = self.manager(root)
             completed = subprocess.CompletedProcess(args=(), returncode=0, stdout="rustc 1.97.1\n")
-            with mock.patch("zeta_forge.rust_workspace.run_command", return_value=completed):
-                with mock.patch.object(manager, "require_cargo_tool"), mock.patch.object(manager, "require_rust_target") as target:
-                    manager.doctor()
+            with (
+                mock.patch("zeta_forge.rust_workspace.run_command", return_value=completed),
+                mock.patch.object(manager, "require_cargo_tool") as cargo_tool,
+                mock.patch.object(manager, "require_rust_target", side_effect=RuntimeError("missing wasm")) as target,
+            ):
+                manager.doctor(capabilities={"dioxus-desktop"})
+                target.assert_not_called()
+                cargo_tool.assert_called_once_with("dioxus-cli")
+                manager.doctor(capabilities=set())
+                manager.doctor(application_tools=False)
+                target.assert_not_called()
+                cargo_tool.assert_called_once()
+                for capability_options in ({}, {"capabilities": {"dioxus-web-fullstack"}}):
+                    with self.subTest(options=capability_options), self.assertRaisesRegex(RuntimeError, "missing wasm"):
+                        manager.doctor(**capability_options)
                     target.assert_called_once_with("wasm32-unknown-unknown")
                     target.reset_mock()
-                    manager.doctor(application_tools=False)
-                    target.assert_not_called()
-                config = root / "zeta-rust.toml"
-                config.write_text(config.read_text(encoding="utf-8").replace("dioxus-web-fullstack", "dioxus-desktop"), encoding="utf-8")
-                desktop = self.manager(root)
-                with mock.patch.object(desktop, "require_cargo_tool"), mock.patch.object(desktop, "require_rust_target") as target:
-                    desktop.doctor()
-                    target.assert_not_called()
 
 
 if __name__ == "__main__":

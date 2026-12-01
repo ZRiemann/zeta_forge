@@ -5,8 +5,8 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Mapping
 from urllib.request import urlopen
 
 from .process import run_command
@@ -60,7 +60,7 @@ def verify_tool_install(repair: ToolRepair, channel: str, executable: Path) -> N
 
 def install_repaired_tool(
     repair: ToolRepair, channel: str, executable_name: str, tool_root: Path,
-    cargo: str, forge_root: Path, environment: dict[str, str],
+    cargo_command: Sequence[object], forge_root: Path, environment: dict[str, str],
 ) -> None:
     """Build privately, verify, then publish; preserve an earlier install on failure."""
     prepare_tool_source(repair, environment)
@@ -81,7 +81,7 @@ def install_repaired_tool(
                 "PATH": os.pathsep.join((environment.get("PATH", os.defpath), str(candidate / "bin"))),
             }
             run_command(
-                [cargo, f"+{channel}", "install", "--path", repair.source, "--locked",
+                [*cargo_command, "install", "--path", repair.source, "--locked",
                  "--force", "--root", candidate],
                 cwd=repair.source, env=install_environment,
             )

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .zig_engine import ZIG_VERSION
+from .zig_policy import ZIG_VERSION
 
 DOWNLOAD_INDEX_URL = "https://ziglang.org/download/index.json"
 ARCHITECTURE_ALIASES = {

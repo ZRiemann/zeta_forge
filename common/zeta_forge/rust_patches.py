@@ -1,7 +1,7 @@
 """Explicit Forge-owned, checksum-bound source repairs for published Rust crates.
 
-Only fetch may acquire/materialize a source. Other operations verify the complete
-tree and fail closed. Cargo caches are reused as download artifacts, never edited.
+Build preparation and fetch may materialize approved sources. Verification
+requires the complete tree. Cargo caches supply read-only download artifacts.
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, NotRequired, TypedDict
 from urllib.request import urlopen
+
+from .state_io import writer_lock
 
 if TYPE_CHECKING:
     from .config import RepoConfig
@@ -104,7 +106,7 @@ def tree_digest(root: Path) -> str:
 
 
 def verify_source(recipe: SourceRecipe, root: Path) -> None:
-    if not root.is_dir() or tree_digest(root) != recipe["tree_sha256"]:
+    if root.is_symlink() or not root.is_dir() or tree_digest(root) != recipe["tree_sha256"]:
         raise RuntimeError(f"Missing or modified Forge Rust source at {root}; use the project's zbuild.py fetch")
 
 
@@ -149,22 +151,24 @@ def prepare_patches(project: RustProject, config: RepoConfig) -> None:
     if not project.source_patches:
         return
     recipe, root = patch_recipe(config.forge_root, project.source_patches)
-    if root.exists():
-        verify_source(recipe, root)
+    with writer_lock(root.parent / ".prepare.lock"):
+        if not (root.exists() or root.is_symlink()):
+            cargo_home, _ = _patch_cargo_config(config)
+            archives = sorted((cargo_home / "registry/cache").glob(f"*/wry-{recipe['version']}.crate"))
+            payload = None
+            for path in archives:
+                cached = path.read_bytes()
+                if hashlib.sha256(cached).hexdigest() == recipe["archive_sha256"]:
+                    payload = cached
+                    break
+            if payload is None:
+                url = f"https://static.crates.io/crates/wry/wry-{recipe['version']}.crate"
+                with urlopen(url, timeout=30) as response:
+                    payload = response.read(8 * 1024 * 1024 + 1)
+                if len(payload) > 8 * 1024 * 1024:
+                    raise RuntimeError("Forge Rust source archive exceeds 8 MiB")
+            materialize(recipe, root, payload)
         patch_environment(project, config, prepare=True)
-        return
-    cargo_home = Path(config.env.get("CARGO_HOME", str(Path.home() / ".cargo"))).expanduser().resolve()
-    archives = list((cargo_home / "registry/cache").glob(f"*/wry-{recipe['version']}.crate"))
-    payload = next((p.read_bytes() for p in archives
-                    if hashlib.sha256(p.read_bytes()).hexdigest() == recipe["archive_sha256"]), None)
-    if payload is None:
-        url = f"https://static.crates.io/crates/wry/wry-{recipe['version']}.crate"
-        with urlopen(url, timeout=30) as response:
-            payload = response.read(8 * 1024 * 1024 + 1)
-        if len(payload) > 8 * 1024 * 1024:
-            raise RuntimeError("Forge Rust source archive exceeds 8 MiB")
-    materialize(recipe, root, payload)
-    patch_environment(project, config, prepare=True)
 
 
 def _patch_cargo_config(config: RepoConfig) -> tuple[Path, Path | None]:
@@ -196,6 +200,8 @@ def patch_environment(project: RustProject, config: RepoConfig, *, prepare: bool
     identity = hashlib.sha256((str(base) + str(source)).encode()
                               + (user_config.read_bytes() if user_config else b"")).hexdigest()
     home = config.forge_root / "build/rust/cargo-homes" / identity
+    if home.is_symlink():
+        raise RuntimeError(f"Unexpected symlink for managed Cargo home: {home}")
     if prepare:
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
     elif not home.is_dir():
@@ -205,19 +211,30 @@ def patch_environment(project: RustProject, config: RepoConfig, *, prepare: bool
     for name in ("registry", "git", "bin", "credentials.toml", "credentials", ".package-cache",
                  ".package-cache-mutate", ".global-cache"):
         link = home / name
+        destination = base / name
         if not link.is_symlink():
             if not prepare:
                 raise RuntimeError(f"Missing managed Cargo cache link: {link}; use zbuild.py fetch")
             if link.exists():
                 raise RuntimeError(f"Unexpected file in managed Cargo home: {link}")
-            link.symlink_to(base / name, target_is_directory=name in {"registry", "git", "bin"})
-        elif link.resolve() != (base / name).resolve():
+            link.symlink_to(destination, target_is_directory=name in {"registry", "git", "bin"})
+        elif link.resolve() != destination.resolve():
             raise RuntimeError(f"Wrong cache link in managed Cargo home: {link}")
+        if name in {"registry", "git"}:
+            if prepare and not destination.exists():
+                destination.mkdir(parents=True, exist_ok=True)
+            if not destination.is_dir():
+                raise RuntimeError(f"Cargo cache directory is unavailable at {destination}; use zbuild.py fetch")
     includes = f"include = [{json.dumps(str(user_config))}]\n" if user_config else ""
     content = includes + f"[patch.crates-io]\nwry = {{ path = {json.dumps(str(source))} }}\n"
     path = home / "config.toml"
+    if path.is_symlink():
+        raise RuntimeError(f"Unexpected symlink for managed Cargo configuration: {path}")
     if prepare and not path.exists():
-        path.write_text(content, encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix=".config-", dir=home) as directory:
+            candidate = Path(directory) / path.name
+            candidate.write_text(content, encoding="utf-8")
+            candidate.replace(path)
     elif not path.exists() or path.read_text(encoding="utf-8") != content:
         raise RuntimeError(f"Managed Cargo configuration changed at {path}")
     identity = {"name": PATCH_NAME, "package": "wry", "version": recipe["version"],

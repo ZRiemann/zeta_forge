@@ -7,13 +7,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 FORGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(FORGE / "common"))
 
-from zeta_forge import debian_prep
+import prepare_debian
+from zeta_forge import debian_prep, trader_preparation
 from zeta_forge.config import load_repo_config
 from zeta_forge.process import CommandError
 
@@ -50,12 +52,11 @@ class DebianPreparationTest(unittest.TestCase):
                 install_or_upgrade_uv=mock.DEFAULT,
                 install_or_upgrade_conan=mock.DEFAULT,
                 update_submodules=mock.DEFAULT,
-                print_summary=mock.DEFAULT,
             ),
             mock.patch("zeta_forge.process.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
             contextlib.redirect_stdout(output),
         ):
-            prepare.run()
+            prepare.run(extra_packages=("project-package",))
 
         prefix = ["sudo", "--preserve-env=http_proxy,https_proxy,no_proxy", "apt-get"]
         self.assertEqual([call.args[0] for call in run.call_args_list], [
@@ -64,6 +65,7 @@ class DebianPreparationTest(unittest.TestCase):
             [*prefix, "install", "-y", *prepare.build_packages],
             [*prefix, "install", "-y", *prepare.source_helper_packages],
             [*prefix, "install", "-y", *prepare.python_packages],
+            [*prefix, "install", "-y", "project-package"],
         ])
         for call in run.call_args_list:
             env = call.kwargs["env"]
@@ -148,6 +150,7 @@ class DebianPreparationTest(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as errors,
             ):
                 prepare.install_or_upgrade_conan()
+
                 self.assertEqual([call.args[0] for call in run.call_args_list], [
                     uninstall, install, [conan, "--version"], [conan, "config", "home"], detect,
                 ])
@@ -195,3 +198,119 @@ class DebianPreparationTest(unittest.TestCase):
                 self.assertRaisesRegex(CommandError, r"profile detect"),
             ):
                 prepare.install_or_upgrade_conan()
+
+
+class TraderPreparationTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.forge = self.root / "zeta_forge"
+        self.trader = self.root / "zeta_trader"
+        self.zpp = self.root / "zpp"
+        self.vault = self.root / "zeta_vault"
+        for checkout in (self.forge, self.trader, self.zpp, self.vault):
+            checkout.mkdir()
+            (checkout / "zbuild.py").touch()
+        (self.trader / "zeta-rust.toml").touch()
+        script = FORGE / "common/prepare_debian.py"
+        config = replace(load_repo_config(script), zetax_root=self.root, forge_root=self.forge)
+        self.preparer = debian_prep.DebianPreparer(script_path=script, repo_config=config)
+
+    def test_project_option_dispatches_once(self) -> None:
+        with (
+            mock.patch.object(sys, "argv", [str(self.preparer.script_path), "--project", "zeta_trader"]),
+            mock.patch.object(prepare_debian, "load_repo_config", return_value=self.preparer.repo_config),
+            mock.patch.object(prepare_debian, "DebianPreparer", return_value=self.preparer),
+            mock.patch.object(prepare_debian, "prepare_trader") as prepare,
+            mock.patch.object(prepare_debian.NativeEngine, "prepare_install") as native,
+        ):
+            self.assertEqual(prepare_debian.main(), 0)
+            prepare.assert_called_once_with(self.preparer, prepare_native=mock.ANY)
+            prepare.call_args.kwargs["prepare_native"]()
+        native.assert_called_once_with(mock.ANY, ("deps", "hpx", "nng"))
+        request = native.call_args.args[0]
+        self.assertEqual((request.action, request.profile), ("build", "release"))
+
+    def test_one_call_prepares_every_release_dependency_in_order(self) -> None:
+        steps = mock.Mock()
+        with (
+            mock.patch.object(self.preparer, "run", steps.host),
+            mock.patch.object(trader_preparation.shutil, "which", return_value=None),
+            mock.patch.object(trader_preparation, "ensure_rust_toolchain", steps.rust),
+            mock.patch.object(trader_preparation, "run_command", steps.command),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            trader_preparation.prepare_trader(self.preparer, prepare_native=steps.native)
+
+        expected = (
+            (self.zpp, "install", "zpp", "zpp_nng", "zpp_hpx"),
+            (self.vault, "install", "zeta_vault_cpp"),
+            (self.trader, "fetch", "zeta_owl"),
+            (self.trader, "doctor"),
+        )
+        self.assertEqual(steps.mock_calls, [
+            mock.call.host(extra_packages=(
+                "libclang-dev", "libwebkit2gtk-4.1-dev", "libsoup-3.0-dev", "libssl-dev", "libxdo-dev",
+                "nodejs", "npm",
+            )),
+            mock.call.rust(self.forge, self.trader),
+            mock.call.native(),
+            *(
+                mock.call.command(
+                    [sys.executable, checkout / "zbuild.py", *arguments, "--profile", "release"],
+                    cwd=checkout, env=self.preparer.repo_config.env,
+                )
+                for checkout, *arguments in expected
+            ),
+            mock.call.command(
+                ["cmake", "-S", self.trader, "-B", mock.ANY, "-G", "Ninja",
+                 "-DCMAKE_BUILD_TYPE=Release", "-DZETA_TRADER_BUILD_TESTS=OFF",
+                 f"-DCMAKE_PREFIX_PATH={self.preparer.repo_config.install_prefix}/lib/cmake/zeta_deps/Release;"
+                 f"{self.preparer.repo_config.install_prefix}",
+                 f"-DCMAKE_INSTALL_PREFIX={self.preparer.repo_config.install_prefix}"],
+                cwd=self.trader, env=self.preparer.repo_config.env,
+            ),
+        ])
+        self.assertIn("ZETA_PREPARE_DONE status=0", output.getvalue())
+
+    def test_failed_publication_stops_before_downstream_commands(self) -> None:
+        native = mock.Mock(side_effect=CommandError("publication failed"))
+        with (
+            mock.patch.object(self.preparer, "run") as host,
+            mock.patch.object(trader_preparation.shutil, "which", return_value="/existing/tool"),
+            mock.patch.object(trader_preparation, "ensure_rust_toolchain"),
+            mock.patch.object(trader_preparation, "run_command") as run,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            self.assertRaisesRegex(CommandError, "publication failed"),
+        ):
+            trader_preparation.prepare_trader(self.preparer, prepare_native=native)
+        run.assert_not_called()
+        self.assertNotIn("nodejs", host.call_args.kwargs["extra_packages"])
+        self.assertNotIn("ZETA_PREPARE_DONE status=0", output.getvalue())
+
+    def test_failed_trader_configure_does_not_report_ready(self) -> None:
+        def command(args: list[object], **_: object) -> None:
+            if args[0] == "cmake":
+                raise CommandError("native configure failed")
+
+        with (
+            mock.patch.object(self.preparer, "run"),
+            mock.patch.object(trader_preparation, "ensure_rust_toolchain"),
+            mock.patch.object(trader_preparation, "run_command", side_effect=command),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            self.assertRaisesRegex(CommandError, "native configure failed"),
+        ):
+            trader_preparation.prepare_trader(self.preparer, prepare_native=mock.Mock())
+        self.assertNotIn("ZETA_PREPARE_DONE status=0", output.getvalue())
+
+    def test_missing_checkout_fails_before_installing_host_packages(self) -> None:
+        (self.vault / "zbuild.py").unlink()
+        native = mock.Mock()
+        with (
+            mock.patch.object(self.preparer, "run") as host,
+            self.assertRaisesRegex(RuntimeError, "Missing zeta_vault checkout"),
+        ):
+            trader_preparation.prepare_trader(self.preparer, prepare_native=native)
+        host.assert_not_called()
+        native.assert_not_called()

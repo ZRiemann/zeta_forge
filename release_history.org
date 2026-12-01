@@ -5,6 +5,21 @@
 
 * Release History
 
+** v1.31.0 - 2026-12-01T01:17:15Z
+:PROPERTIES:
+:CUSTOM_ID: v1.31.0
+:END:
+
+*** Changes
+- Add Debian preparation for the Zeta Trader Release workspace, including compatible native package publication, Owl dependency fetch, Trader doctor, and a fresh CMake configuration check.
+- Publish libpqxx 8.0.2, libpq 17.12, and clickhouse-cpp 2.6.1 through Forge deps. Package the Conan CMake metadata for Asio, Hwloc, and Jemalloc with HPX.
+- Prepare approved Rust source repairs before managed build, rebuild, and dev. Scope Rust capability checks to selected deliverables and check libxdo linking for Linux desktop builds.
+- Share the Zig version pin between host preparation and the build adapter.
+
+*** Validation
+- Prior validation recorded 210 passing Forge Python tests, a targeted Owl Release build, and isolated Release and Debug database SDK delivery. See [[file:doc/project_progress.org][project progress]].
+- Checked staged whitespace. No tests or builds ran for this commit. Clean-host preparation, Debug HPX, and the full Trader Release rebuild remain pending.
+
 ** v1.30.0 - 2026-11-27T06:27:34Z
 :PROPERTIES:
 :CUSTOM_ID: v1.30.0

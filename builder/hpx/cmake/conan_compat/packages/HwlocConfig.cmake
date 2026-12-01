@@ -1,4 +1,8 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../../../build/${CMAKE_BUILD_TYPE}/conan/build/${CMAKE_BUILD_TYPE}/generators/hwloc-config.cmake")
+if(NOT TARGET hwloc::hwloc)
+  include("${CMAKE_CURRENT_LIST_DIR}/ForgeHPXConanPath.cmake")
+  include("${_hpx_conan_generators_dir}/hwloc-config.cmake")
+  unset(_hpx_conan_generators_dir)
+endif()
 
 set(Hwloc_FOUND TRUE)
 

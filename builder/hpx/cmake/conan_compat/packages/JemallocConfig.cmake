@@ -1,12 +1,8 @@
-get_filename_component(_hpx_build_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
-if(CMAKE_BUILD_TYPE)
-  set(_hpx_build_type "${CMAKE_BUILD_TYPE}")
-else()
-  set(_hpx_build_type "Release")
+if(NOT TARGET jemalloc::jemalloc)
+  include("${CMAKE_CURRENT_LIST_DIR}/ForgeHPXConanPath.cmake")
+  include("${_hpx_conan_generators_dir}/jemalloc-config.cmake")
+  unset(_hpx_conan_generators_dir)
 endif()
-set(_hpx_conan_generators_dir "${_hpx_build_root}/build/${_hpx_build_type}/conan/build/${_hpx_build_type}/generators")
-
-include("${_hpx_conan_generators_dir}/jemalloc-config.cmake")
 
 set(Jemalloc_FOUND TRUE)
 

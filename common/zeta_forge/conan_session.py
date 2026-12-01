@@ -9,7 +9,7 @@ from dataclasses import asdict
 from functools import cached_property
 from pathlib import Path
 
-from . import conan_boost, conan_policy, conan_state
+from . import conan_boost, conan_libpq, conan_policy, conan_state
 from .build_log import log
 from .cmake_builder import CMakeProjectBuilder, CommonBuildArgs
 from .conan_inputs import (
@@ -55,9 +55,10 @@ def profile_flags(
 
 
 def materialize_recipe(
-    target: str, config: RepoConfig, boost_reference: str, directory: Path
+    target: str, config: RepoConfig, boost_reference: str, directory: Path,
+    *, libpq_reference: str = f"libpq/{conan_policy.MANAGED_LIBPQ_VERSION}",
 ) -> Path:
-    policy = conan_policy.resolve_policy(target, config.env, boost_reference)
+    policy = conan_policy.resolve_policy(target, config.env, boost_reference, libpq_reference)
     recipe = directory / "conanfile.py"
     shutil.copyfile(config.builder_dir / "conanfile.py", recipe)
     (directory / POLICY_SNAPSHOT).write_text(
@@ -124,6 +125,8 @@ class ConanSession:
             Path(__file__).with_name("conan_inputs.py"),
             Path(__file__).with_name("state_io.py"),
         ]
+        if self.target == "deps":
+            files.append(Path(conan_libpq.__file__))
         managed_boost = {}
         if boost == conan_policy.MANAGED_BOOST_VERSION:
             patch_dir = self.config.builder_dir / "boost"
@@ -214,7 +217,11 @@ class ConanSession:
         with tempfile.TemporaryDirectory(dir=self.generators.parent, prefix=".forge-conan-") as directory:
             work = Path(directory)
             reference = conan_boost.prepare_boost_recipe(self.config)
-            recipe = materialize_recipe(self.target, self.config, reference, work)
+            if self.target == "deps":
+                libpq = conan_libpq.prepare_libpq_recipe(self.config, work / "libpq")
+                recipe = materialize_recipe(self.target, self.config, reference, work, libpq_reference=libpq)
+            else:
+                recipe = materialize_recipe(self.target, self.config, reference, work)
             if previous is not None and not self.args.refresh_conan_lock:
                 lock = previous[1]
                 log("I", f"conan {self.target}: regenerate using retained lock {self.fingerprint[:12]}")

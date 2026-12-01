@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+from zeta_forge.build_contract import Request
+from zeta_forge.rust_engine import RustEngine, RustTarget
 from zeta_forge.rust_patches import (  # noqa: E402
     PATCH_NAME,
     materialize,
@@ -124,6 +126,42 @@ class RustSourcePatchTests(unittest.TestCase):
         self.assertIn(str(settings), (home / "config.toml").read_text())
         self.assertEqual((home / ".package-cache").resolve(), base / ".package-cache")
         self.assertEqual(settings.read_text(), '[net]\noffline = true\n')
+
+    def test_rebuild_prepares_missing_cargo_home_from_verified_source(self) -> None:
+        self.prepare_cached()
+        environment = patch_environment(self.project, self.config)
+        home = Path(environment["CARGO_HOME"])
+        home.rename(home.with_name("previous"))
+        with self.assertRaisesRegex(RuntimeError, "Managed Cargo home is missing"):
+            patch_environment(self.project, self.config)
+
+        self.project.native_dependencies = ()
+        self.project.toolchain_spec = {"channel": "1.97.1"}
+        engine = RustEngine(
+            self.root, self.config, {"owl": RustTarget("owl", self.root)}, self.root / "target",
+        )
+        manager = mock.Mock(project=self.project, repo_config=self.config)
+        with (
+            mock.patch.object(engine, "invocation_manager", return_value=manager),
+            mock.patch("zeta_forge.rust_patches.urlopen") as download,
+        ):
+            engine.prepare(Request("rebuild", "release", 1, None), ("owl",))
+        download.assert_not_called()
+        self.assertEqual(patch_environment(self.project, self.config), environment)
+
+    def test_prepare_restores_a_dangling_git_cache_link(self) -> None:
+        self.prepare_cached()
+        home = Path(patch_environment(self.project, self.config)["CARGO_HOME"])
+        base_git = self.root / "cargo/git"
+        base_git.rmdir()
+        self.assertTrue((home / "git").is_symlink())
+        with self.assertRaisesRegex(RuntimeError, "Cargo cache directory is unavailable"):
+            patch_environment(self.project, self.config)
+        self.assertFalse(base_git.exists())
+
+        prepare_patches(self.project, self.config)
+        (home / "git/db").mkdir()
+        self.assertTrue((base_git / "db").is_dir())
 
     def test_unknown_overrides_and_modified_managed_config_fail_closed(self) -> None:
         self.prepare_cached()

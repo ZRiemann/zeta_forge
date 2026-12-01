@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Mapping
@@ -27,6 +28,25 @@ from .rust_workspace import RustWorkspaceManager
 
 RUST_ACTIONS = ("doctor", "check", "build", "rebuild", "test", "run", "dev", "clean", "fetch")
 PREPARE_CARGO_TOOLS_ACTIONS = {"check", "build", "rebuild", "test", "dev", "fetch"}
+PREPARE_SOURCE_ACTIONS = {"build", "rebuild", "dev", "fetch"}
+
+
+def check_linux_dioxus_desktop(environment: dict[str, str]) -> None:
+    pkg_config = require_command("pkg-config")
+    run_command([pkg_config, "--exists", "webkit2gtk-4.1", "libsoup-3.0"], env=environment)
+
+    # libxdo-sys passes -lxdo directly. The Debian development package has no pkg-config file.
+    compiler = require_command("cc")
+    with tempfile.TemporaryDirectory(prefix="forge-xdo-link-") as directory:
+        result = run_command(
+            [compiler, "-shared", "-nostdlib", "-Wl,--no-as-needed", "-o", Path(directory) / "probe.so", "-lxdo"],
+            env=environment, check=False, capture_output=True,
+        )
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(
+            f"Dioxus Desktop cannot link libxdo (-lxdo). Install libxdo-dev on Debian/Ubuntu.\n{detail}"
+        )
 
 
 @dataclass(frozen=True)
@@ -76,6 +96,13 @@ class RustEngine:
         return invocation_snapshot((self, "options"), lambda: RustOptions.from_request(request)).platform or (
             target.platforms[0] if target.platforms else None
         )
+
+    def dioxus_capability(self, request: Request, target: RustTarget) -> str | None:
+        if target.kind == "cargo":
+            return None
+        if target.kind == "fullstack" or self.platform(request, target) == "web":
+            return "dioxus-web-fullstack"
+        return "dioxus-desktop"
 
     def artifact(self, request: Request, name: str) -> Path:
         target = self.targets[name]
@@ -212,18 +239,16 @@ class RustEngine:
             return
         manager = self.invocation_manager()
         manager.validate()
+        capabilities: set[str] = set()
         for name in names:
-            target = self.targets[name]
-            if target.kind == "cargo":
+            capability = self.dioxus_capability(request, self.targets[name])
+            if capability is None:
                 continue
-            platform = self.platform(request, target)
-            capability = (
-                "dioxus-web-fullstack" if platform == "web" else "dioxus-desktop"
-            )
             if capability not in manager.project.capabilities:
                 raise RuntimeError(
                     f"Rust target {name!r} requires capability {capability!r}"
                 )
+            capabilities.add(capability)
         if request.action == "run":
             artifact = self.artifact(request, names[0])
             if not artifact.exists():
@@ -231,9 +256,9 @@ class RustEngine:
             if self.application_environment:
                 self.application_environment(request, names[0])
         else:
-            doctor_options = {"pending_source": True} if request.action == "fetch" else {}
+            doctor_options = {"pending_source": True} if request.action in PREPARE_SOURCE_ACTIONS else {}
             manager.doctor(
-                application_tools=any(self.targets[name].kind != "cargo" for name in names),
+                capabilities=capabilities,
                 check_cargo_tools=request.action not in PREPARE_CARGO_TOOLS_ACTIONS,
                 **doctor_options,
             )
@@ -246,10 +271,7 @@ class RustEngine:
                     for name in names
                 )
             ):
-                pkg_config = require_command("pkg-config")
-                run_command(
-                    [pkg_config, "--exists", "webkit2gtk-4.1", "libsoup-3.0"], env=self.config.env
-                )
+                check_linux_dioxus_desktop(self.config.env)
         if self.validate_assets:
             self.validate_assets(request, names)
 
@@ -257,7 +279,7 @@ class RustEngine:
         if request.action not in PREPARE_CARGO_TOOLS_ACTIONS:
             return
         manager = self.invocation_manager()
-        if request.action == "fetch":
+        if request.action in PREPARE_SOURCE_ACTIONS:
             from .rust_patches import prepare_patches
 
             validate_patch_inputs(manager.project, manager.repo_config)
@@ -272,14 +294,9 @@ class RustEngine:
     ) -> tuple[str, ...]:
         cargo_tools: set[str] = set()
         for name in names:
-            target = self.targets[name]
-            if target.kind == "cargo":
-                continue
-            capability = (
-                "dioxus-web-fullstack" if self.platform(request, target) == "web"
-                else "dioxus-desktop"
-            )
-            cargo_tools.add(str(manager.project.catalog.capabilities[capability]["cargo-tool"]))
+            capability = self.dioxus_capability(request, self.targets[name])
+            if capability is not None:
+                cargo_tools.add(str(manager.project.catalog.capabilities[capability]["cargo-tool"]))
         return tuple(sorted(cargo_tools))
 
     def cargo(self, manager: RustWorkspaceManager, request: Request, *args: str) -> None:

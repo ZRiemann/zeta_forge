@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
+from zeta_forge import conan_abseil
 from zeta_forge.cmake_builder import CommonBuildArgs
 from zeta_forge.conan_openssl import (
     package_from_generators,
@@ -11,6 +13,7 @@ from zeta_forge.conan_openssl import (
 from zeta_forge.conan_pkgconfig import write_tls_pkgconfig
 from zeta_forge.conan_session import install_native
 from zeta_forge.config import RepoConfig
+from zeta_forge.install_layout import DEPS_PATH
 
 
 def is_cmake_package_file(path: Path) -> bool:
@@ -25,6 +28,29 @@ def is_cmake_package_file(path: Path) -> bool:
     )
 
 
+def conan_targets(directory: Path) -> list[str]:
+    """Collect aggregate and component names emitted by Conan CMakeDeps."""
+    targets = set()
+    for path in directory.glob("*Targets.cmake"):
+        targets.update(re.findall(r"add_library\(([\w:+.-]+) INTERFACE IMPORTED", path.read_text()))
+    for path in directory.glob("*-data.cmake"):
+        for names in re.findall(r"list\(APPEND [\w.+-]+_COMPONENT_NAMES ([^)]+)\)", path.read_text()):
+            targets.update(names.split())
+    return sorted(targets)
+
+
+def package_helper(directory: Path, profile: str) -> str:
+    """Bind managed targets to the configuration of this stage."""
+    template = Path(__file__).resolve().parents[2] / "cmake_util/ForgePackages.cmake.in"
+    configs = sorted(item.name for item in directory.iterdir()
+                     if item.name.endswith(("Config.cmake", "-config.cmake")))
+    return (
+        template.read_text(encoding="utf-8").replace("@PROFILE@", profile)
+        .replace("@CONFIGS@", " ".join(configs))
+        .replace("@TARGETS@", " ".join(conan_targets(directory)))
+    )
+
+
 class DepsBuilder:
     def __init__(
         self, *, script_path: Path, repo_config: RepoConfig, args: CommonBuildArgs
@@ -36,9 +62,6 @@ class DepsBuilder:
         self.build_dir = self.script_dir / "build" / args.build_type
         self.conan_root = self.build_dir / "conan"
         self.generators_dir = self.conan_root / "build" / args.build_type / "generators"
-        self.install_dir = (
-            self.repo_config.install_prefix / "lib" / "cmake" / "zeta_deps" / args.build_type
-        )
 
     @property
     def conanfile(self) -> Path:
@@ -47,6 +70,7 @@ class DepsBuilder:
     def validate(self) -> None:
         if not self.conanfile.is_file():
             raise RuntimeError(f"zeta deps Conan recipe not found: {self.conanfile}")
+        conan_abseil.source_revision(self.repo_config)
         rapidjson_source_dir = self.repo_config.source_dir("ZETA_RAPIDJSON_SRC_DIR")
         if not (rapidjson_source_dir / "include" / "rapidjson").is_dir():
             raise RuntimeError(
@@ -69,9 +93,10 @@ class DepsBuilder:
             self.generators_dir, self.args.build_type
         )
 
-        install_dir = self.install_dir if prefix is None else (
-            prefix / "lib" / "cmake" / "zeta_deps" / self.args.build_type
-        )
+        destination = prefix or self.args.stage_prefix
+        if destination is None:
+            raise ValueError("deps requires a staging destination")
+        install_dir = destination / DEPS_PATH
         if install_dir.exists():
             shutil.rmtree(install_dir)
         install_dir.mkdir(parents=True, exist_ok=True)
@@ -82,10 +107,14 @@ class DepsBuilder:
 
         self.install_rapidjson_config(install_dir)
         self.install_boost_findboost_compat(install_dir)
+        (install_dir / "ForgePackages.cmake").write_text(
+            package_helper(install_dir, self.args.build_type), encoding="utf-8",
+        )
         write_openssl_manifest(install_dir, openssl_version, openssl_package)
         write_tls_pkgconfig(
-            self.generators_dir, prefix or self.repo_config.install_prefix, self.args.build_type,
+            self.generators_dir, destination, self.args.build_type,
         )
+        conan_abseil.install_pkgconfig(self.generators_dir, destination, self.args.build_type)
 
         print(f"Installed zeta deps CMake package files to: {install_dir}")
 

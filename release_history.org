@@ -5,6 +5,20 @@
 
 * Release History
 
+** v2.0.0 - 2026-12-27T11:54:32Z
+:PROPERTIES:
+:CUSTOM_ID: v2.0.0
+:END:
+
+*** Changes
+- Complete Forge Phase 4. Native packages now install under =Release= and =Debug= in =~/.local/zetax= by default. Replace =ZETA_INSTALL_PREFIX= and =ZETA_DEPS_CMAKE_DIR= with =ZETA_INSTALL_ROOT=. Rebuild and publish each profile with matching downstream revisions. Existing flat installations require separate migration.
+- Validate CMake imports, Rust native inputs and executable build records against the selected profile. Use the gRPC Abseil revision across Forge deps.
+- Serialize publication per profile, recover interrupted transactions and skip unchanged writes. Trader workspace preparation now supports both profiles.
+
+*** Validation
+- Phase 4 worktrees passed both installation orders, 20 Forge consumer cases and 160 Vault cases across four prefixes. Android host checks passed for both profiles. See [[file:doc/project_progress.org::#phase-4][acceptance evidence]].
+- VM power-loss recovery and repeated isolated host preparation remain deferred. Pixel 8 testing remains paused. Practice owns GPU exit verification.
+
 ** v1.31.0 - 2026-12-01T01:17:15Z
 :PROPERTIES:
 :CUSTOM_ID: v1.31.0

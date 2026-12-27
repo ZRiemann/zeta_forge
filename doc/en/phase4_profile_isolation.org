@@ -1,0 +1,325 @@
+#+TITLE: Phase 4 - Release and Debug installation isolation
+
+[[file:readme.org][Documentation]] | [[file:../zh-CN/phase4_profile_isolation.org][简体中文]] | [[file:architecture.org::#profile-installation][Architecture contract]] | [[file:../project_progress.org::#phase-4][Status and delivery evidence]]
+
+* Review scope
+
+The agreed destination is one coordinated switch to =~/.local/zetax/Release=
+and =~/.local/zetax/Debug=. Either installation must work alone. Installing,
+rebuilding or cleaning one profile must leave the other usable without a
+shell switch. The stages below divide the work for review and verification.
+They all target this layout from their first change. There is no transitional
+release, compatibility mode, dual search or automatic conversion of old files.
+
+** Approved decisions
+
+| Decision | Effect |
+|----------+--------|
+| Accept only =ZETA_INSTALL_ROOT= as a location override | One setting moves both profiles. Exact arbitrary prefix overrides are removed. CI supplies a temporary root. |
+| Publish Conan metadata in =<P>/lib/cmake/zeta_deps/= | Drop the second build-type directory from stages and installations together. Rebuild old stages. |
+| Require matching managed binaries | Missing or conflicting inputs stop the affected command. Never substitute the other configuration. |
+| Use one Abseil source | Package the gRPC gitlink in Forge deps. Verify the ClickHouse and gRPC ABI together. |
+| Keep shared tools and existing product names | No duplicate Dioxus CLI, debug library suffix, global path switch or package aliases. |
+
+Here P is the resolved profile prefix. The [[file:architecture.org::#profile-installation][architecture]] defines path
+ownership, exceptions and runtime rules. This change updates the install
+contract. Approval of implementation and acceptance of the resulting workspace
+are separate decisions.
+
+** Cross-repository scope before implementation
+
+- [[file:../../common/zeta_forge/config.py][Configuration]] currently chooses a prefix before the CLI constructs a request.
+  [[file:../../builder/native_engine.py][Native build and publication]] reuse the same field for different destinations.
+- [[file:../../common/zeta_forge/conan_openssl.py][OpenSSL lookup]] selects Release. [[file:../../common/zeta_forge/rust_workspace.py][Cargo tool installation]] uses the dependency
+  prefix. Changing the default path alone would leave both problems.
+- zpp exports reconstruct the deps path. Its HPX integration still reads
+  Forge build inputs. Trader searches across configurations for Asio and
+  Boost and maps missing Debug imports to Release. zgent has a local default.
+- [[file:../../common/prepare_debian.py][Host preparation]] and [[file:../../common/zeta_forge/trader_preparation.py][Trader preparation]] independently assume Release.
+  [[file:../../common/zeta_forge/cmake_run.py][Run metadata]] checks the build identity but currently omits the install root.
+
+Scope covers the ten workspace =zbuild.py= projects. Keep the existing
+single-configuration CMake workflow and each adapter's output conventions.
+No new build engine, workspace-wide command, deployment policy, ABI change,
+service instance, global cache purge or extra install target is proposed.
+zsa owns its callers. zeta_history has no build and the independent zsi
+scripts remain outside the unified entrypoints.
+
+* Implementation and acceptance by stage
+
+All stages use the [[file:../project_progress.org::#phase-4][shared ledger]] for state, evidence and delivery versions.
+Stages may use fixtures before real sibling integration. Do not ship a partial
+workspace or add an adapter for an older sibling.
+
+The Stage 4.2 VM power-loss test and Stage 4.7 repeated host preparation
+are lower-priority follow-ups. Their deferral does not block the owning
+stages, dependent stages or Phase 4 acceptance. Functional dependencies
+and the other checks still apply. Track both in the
+[[file:../project_progress.org::#phase-4-follow-ups][follow-up register]] until tested.
+
+** Stage 4.1 - Resolve one layout per request
+:PROPERTIES:
+:CUSTOM_ID: stage-4-1
+:END:
+
+Owner Zeta Forge. Prerequisite is approval of the installation contract.
+Separate root discovery, profile selection, pure path calculation and host
+tool storage. Use the same calculation in planning, execution and diagnostics.
+Show the selected profile, prefix and relevant stage or dependency directory
+on native previews without requiring an existing installation.
+
+Verify both defaults, a custom root with spaces, invalid overrides, aliased
+directories, two successive profiles in one process and a mixed CMake/Rust
+request. Check no writes on preview, no process environment changes and
+acyclic imports with =tests/test_build_architecture.py=.
+
+** Stage 4.2 - Publish isolated native packages
+:PROPERTIES:
+:CUSTOM_ID: stage-4-2
+:END:
+
+Owner Zeta Forge. Requires 4.1. Update deps, gRPC TLS loading, HPX, Folly,
+NNG, pkg-config references, OpenSSL manifests and receipt validation as one
+producer contract. Invalidate prior staging receipts by advancing the stage
+schema. Keep Conan locks, graph checks, staged dependency ordering and
+relocation. Use the plan's prefix for affected-owner selection, locking,
+publication and recovery. Reject wrong-profile receipts and owner records.
+
+Test the same filenames with different bytes in both orders. Verify selected
+publication only, interrupted publication recovery, independent locks, stale
+stage rejection and relocation to a second root. Consume the published CMake
+and pkg-config files with the original build and stage trees unavailable.
+
+*** Reduce redundant writes in publication transactions
+
+Limit the change to Forge-managed native packages. Preserve per-prefix
+writer locks, journal and ownership formats, conflict checks and the recovery
+entry point. Guarantee recovery after interruption without promising atomic
+visibility to concurrent readers. Repeat recovery tests after each step and
+fix failures before proceeding.
+
+1. Capture expected old and new trees and owner records in the [[file:../../tests/test_native_publish.py][publication tests]].
+   Measure elapsed time, bytes copied and file and directory sync calls by
+   phase on the original implementation. Add fault injection and cover
+   transactions left pending by the original implementation.
+2. Establish durability boundaries in the [[file:../../common/zeta_forge/native_transaction.py][transaction module]]. Sync parents
+   when creating the prefix and state directories. Persist independent old
+   backups, new files, journal and candidate index. Rename the work directory
+   to =pending= and sync the state directory before changing public artifacts.
+3. Recheck each destination and candidate. Skip a repeated file sync only
+   for unchanged, already durable new files. Deduplicate affected source and
+   destination directories and parents of new directories across replacements,
+   deletions and directory creation. Sync deepest first. Only then atomically
+   replace =owners.json= and sync the directories affected by the commit.
+   Sync fresh copies made during rollback. Retire the journal only after
+   durable commit or durable rollback.
+4. In the [[file:../../common/zeta_forge/native_publish.py][publisher]], compare final relocated content and materialize only
+   changes. Write directly into the private transaction's =new/= tree to
+   avoid copying twice. Never hard-link to staging. Under the lock, recover first
+   and validate receipts, dependencies, actual files and ownership. Skip
+   transaction creation and index replacement only if files and complete
+   owner records match. Commit receipt-only or ownership-only changes.
+
+*** Verify recovery before accepting performance
+
+Interrupt the process before and after preparation, application, directory
+sync, index replacement, commit sync, rollback and journal retirement.
+Cover additions, deletions, replacements, symlinks, shared owners, nested
+directory creation and metadata-only changes. Inject disk exhaustion, sync
+errors, external changes and interrupted rollback.
+
+| Interruption | Required outcome |
+|--------------+------------------|
+| Before index replacement | Restore the complete old state. Leave no managed payload after a failed first install. |
+| Index replaced, durability uncertain | Report sync failure and retain recovery evidence. On restart use the durable index transaction ID to recover the complete old or new state. Stop writes and retain the journal if indeterminate. |
+| Durable commit | Preserve the complete new state and allow cleanup retries. |
+| Repeated interruption or conflict during recovery | Allow another recovery attempt. Refuse to overwrite unknown contents and retain journal and backups. |
+
+After removing the fault, run recovery twice. The second run must change
+nothing. Check hashes, modes, symlink targets, directories, ownership and
+dependencies. Reject mixed generations. Verify the other profile and unmanaged
+files remain unchanged every time. These process and fault-injection
+checks remain required.
+
+Deferred follow-up: when an isolated VM and a dedicated ext4 test disk
+are ready, verify abrupt power loss and restart against the same recovery
+outcomes. Record durability evidence separately from process interruption.
+
+In Stage 4.8 reuse identical validated stages for each profile. Measure
+empty-prefix installs, incremental updates and identical reinstalls. Alternate
+the original and revised implementations for at least three runs each on
+the same HDD and filesystem under comparable cache conditions. Record each
+=install= time and the median separately from builds. Require at least 50%
+lower median time and 80% fewer apply-phase directory sync calls for first
+installs of all five targets. Copy each changed new file at most once.
+Identical reinstalls must copy no payload, perform no transaction sync and
+preserve the transaction ID. Record recovery and performance evidence
+separately in the [[file:../project_progress.org::#phase-4][ledger]]. Keep missed targets open without relaxing durability.
+
+** Stage 4.3 - Constrain CMake discovery and launch
+:PROPERTIES:
+:CUSTOM_ID: stage-4-3
+:END:
+
+Owner Zeta Forge. Requires 4.1. Centralize managed configure arguments in
+the CMake adapter. Extend the checks exemplified by [[file:../../cmake_util/ForgeConanTls.cmake][ForgeConanTls.cmake]] to
+the managed package boundary. Pin config locations, constrain lookup with
+=NO_DEFAULT_PATH= where applicable and verify actual provider and configuration.
+Keep normal host discovery for system dependencies. Serialize component
+installation on the prefix writer lock without nesting Forge publication.
+
+Include prefix identity in configure invalidation and run metadata. A changed
+root requires a fresh configuration for that profile. Discard stale managed
+cache entries during configuration. A read-only =run= rejects stale metadata.
+Test wrong cached paths, registry packages, existing imported targets, missing
+dependencies, overrides in the child environment and an interrupted component
+install. Confirm the other build tree and installation remain unchanged.
+
+** Stage 4.4 - Install and consume zpp and Vault
+:PROPERTIES:
+:CUSTOM_ID: stage-4-4
+:END:
+
+Owners zpp, then zeta_vault. Requires 4.2 and 4.3. Use the common layout for
+zpp and its NNG, Folly and HPX modules. Resolve HPX support packages from the
+published HPX directory. Retain its revision checks. Make installed exports
+independent of the Forge build tree. Consume zpp and the selected libsodium in
+Vault. Keep C, C++ wrapper, server and CLI component boundaries.
+
+First verify =deps → zpp → zeta_vault= with both profiles. Test a separate
+C and C++ consumer, the installed CLI's loaded library and component-only
+publication. Then exercise all three optional zpp integrations. The library
+install target is =zpp=. The executable example =zpp_core= stays an example.
+
+** Stage 4.5 - Resolve native inputs for Rust
+:PROPERTIES:
+:CUSTOM_ID: stage-4-5
+:END:
+
+Owner Zeta Forge. Requires 4.1 and 4.2. Pass the layout through Rust doctor,
+preparation, Cargo, Dioxus and launch. Use the current NNG headers and
+archive and validate the OpenSSL manifest against this publication. Remove
+the fixed Release read. Keep build tools shared. Workspaces declaring no
+native dependencies must work with neither prefix installed.
+
+Test missing and conflicting inputs, alternating roots with a warm Cargo
+cache, and one shared Dioxus tool installation. Capture actual link inputs
+and execute an NNG/OpenSSL probe for each profile. A Cargo check alone
+cannot establish link selection.
+
+** Stage 4.6 - Integrate application consumers
+:PROPERTIES:
+:CUSTOM_ID: stage-4-6
+:END:
+
+Owners zeta_agent and zgent require 4.4. zeta_trader also requires 4.5.
+Remove project-local default paths, Trader's Debug-to-Release import mapping,
+obsolete zpp version fallback and scans of HPX build trees and Conan caches.
+Resolve Boost, Asio, HPX, zpp, Vault, libpqxx and clickhouse-cpp through
+published packages. Keep CTP SDK selection explicit. Align Owl's native
+inputs with the C++ services in the same request.
+
+Verify fresh and repeated configurations, tests, link inputs and offline
+consumer launches in both profiles. Inject a missing Debug package while
+Release is complete. Require an error naming the package, profile, expected
+location and correct preparation action. No trading service is started.
+
+** Stage 4.7 - Prepare a workspace and update callers
+:PROPERTIES:
+:CUSTOM_ID: stage-4-7
+:END:
+
+Owner Zeta Forge with the affected repository owners. Requires 4.2–4.6.
+Add =--profile release|debug= to =common/prepare_debian.py --project zeta_trader=,
+defaulting to Release. Forward a single selection through preparation,
+same-profile owner upgrades, sibling commands, doctor and fresh configure.
+Keep host-only and toolchain modes independent of profiles.
+
+Update =BUILD.org=, integration, Rust and host guides in both languages,
+CLI help, test fixtures, manual probes and consuming instructions together.
+Check zsa callers and documented executable paths. Preserve dated evidence
+and release history. Verify command plans for each profile.
+
+Deferred follow-up: when a disposable host environment is ready, repeat
+Trader preparation for each profile. Compare the other prefix before and
+after each run to verify isolation.
+
+Verify that loading zsa/env.sh twice selects installed Release commands
+once on PATH, respects a custom root and leaves Debug for explicit use.
+Pin service executables by absolute path. Document separate test data and
+socket selection for Vault. Retiring legacy files requires a separate
+operator decision and must preserve user data.
+
+** Stage 4.8 - Validate the complete workspace
+:PROPERTIES:
+:CUSTOM_ID: stage-4-8
+:END:
+
+Owners Zeta Forge and the ten project maintainers. Requires 4.1–4.7.
+Run Forge's independent tests and a separately selected integration matrix
+with recorded checkout revisions. Include zeta_practice Web and desktop,
+zeta_cat Rust and Android, zust and zzg. Exercise both profiles, selected
+tests and cleanup. Check sibling final outputs, including the other APK,
+even where intermediate directories are shared. Record unavailable checks
+as gaps. Do not infer runtime coverage from previews.
+
+For zeta_practice Desktop require a profile-specific schema 1 inventory
+outside the public directory. Resolve the real JS/WASM entries at packaging.
+Reject incomplete, unsafe or mismatched assets before database access or
+readiness. Verify both extracted archives, failed replacement, profile
+isolation and real WebView startup in each profile. Keep standalone Web
+and remote mode independent of the desktop inventory.
+
+For authentication, verify that server-rendered controls remain disabled
+until the client mounts and that native form data excludes credentials.
+Check registration, rejected login, retry and session isolation on each
+profile in three consecutive WebView runs. Log readiness and error
+categories without raw URLs, page contents or credentials.
+
+For Practice Desktop, run the D2 diagnostic before changing product behavior.
+Compare a persistent second window and an ephemeral one in the same process,
+then compare separate processes sharing a temporary cache root and using
+distinct cache roots. Keep the backend, bundle, accounts and timeouts fixed.
+Use the results to decide persistent cache handling, independent client
+coverage and recovery before the client becomes interactive. Retain the
+same-process failure as a regression case.
+These controls do not replace either profile's acceptance runs.
+
+Before product changes, vary only the same-origin WASM Fetch cache mode
+within each client topology. Compare default requests with =no-store= on
+cold and prepopulated caches. Verify the cached bytes, session isolation
+and same-origin backend restart. A client override cannot establish the
+effect of a server response header. Use the evidence to guide four changes
+in zeta_practice:
+
+- Define managed Debug asset caching and verify upgrades with existing
+  caches. Preserve hashed Release caching and standalone and remote behavior.
+- Preserve persistent user data, cookies and sessions without clearing caches.
+- Distinguish document load from client readiness and provide bounded failure
+  recovery without replaying authentication or exposing host IPC.
+- Retain both same-process and independent-client regression coverage.
+
+For both profiles, verify the build, packaged assets, dependency origins
+and startup with the matching runtime libraries. Regressions introduced
+by Forge tooling or dependency selection block acceptance. Practice owns
+GPU exit stability under [[file:../../../zeta_practice/doc/en/phase3_gpu_exit.org][Practice Phase 3]]. That investigation can proceed
+independently of Forge Phase 4 acceptance.
+
+* Single cutover and overall acceptance
+
+1. Prepare matching revisions in one review set. Use empty disposable roots
+   and fresh profile build trees. Keep the old installation present as a
+   negative test. Do not import its ownership, copy binaries or delete files.
+2. In one root install Release then Debug. In another reverse the order.
+   For each profile stage and publish Forge packages, install zpp then Vault,
+   then build and test consumers. Also test each profile in isolation.
+3. Record package origins, archive paths, actual shared-object paths and
+   per-prefix file hashes, symlink targets and ownership. Verify the first
+   installation after every operation on the second, including failure,
+   recovery, =clean= and =rebuild=. Repeat with stale caches and a wrong
+   dependency available only in the other prefix or the old flat location.
+4. Accept the coordinated revision set only after both real chains pass,
+   all required project results are recorded and current instructions agree.
+   On failure withhold the switch, repair the affected revision and retest
+   in a fresh root. If revisions must be reverted, revert the set together.
+   No legacy lookup is introduced. Removal of previous files is separate.

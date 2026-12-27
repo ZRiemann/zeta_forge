@@ -24,7 +24,7 @@ from builder.project import NATIVE_TARGETS
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Prepare the Forge host environment or a ZetaX project's development environment.",
-        epilog="Prepare or update a Trader Release workspace with %(prog)s --project zeta_trader.",
+        epilog="Prepare or update a Trader workspace with %(prog)s --project zeta_trader.",
     )
     parser.add_argument(
         "--python-version",
@@ -34,7 +34,7 @@ def parse_args() -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--project", choices=("zeta_trader",),
-        help="Prepare the complete Release development environment for the named sibling checkout.",
+        help="Prepare the selected development environment for the named sibling checkout.",
     )
     mode.add_argument(
         "--toolchain", choices=("rust", "zig", "android"),
@@ -54,7 +54,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--accept-android-licenses", action="store_true", help="Confirm that you have reviewed and accept the Android terms.",
     )
+    parser.add_argument("--profile", choices=("release", "debug"),
+                        help="Native project profile (default release). Requires --project.")
     args = parser.parse_args()
+    if args.profile and not args.project:
+        parser.error("--profile requires --project")
     if (args.toolchain == "rust") != (args.rust_project is not None):
         parser.error("--toolchain rust and --rust-project must be specified together")
     if (args.toolchain == "android") != (args.android_project is not None):
@@ -89,8 +93,8 @@ def main() -> int:
     )
     if args.project == "zeta_trader":
         native = NativeEngine(repo_config.forge_root / "zbuild.py", NATIVE_TARGETS, config=repo_config)
-        request = Request("build", "release", cpu_count(), None)
-        prepare_trader(preparer, prepare_native=partial(native.prepare_install, request, ("deps", "hpx", "nng")))
+        request = Request("build", args.profile or "release", cpu_count(), None)
+        prepare_trader(preparer, request, prepare_native=partial(native.prepare_install, request, ("deps", "hpx", "nng")))
     else:
         preparer.run()
         preparer.print_summary()

@@ -19,7 +19,7 @@ $ZETAX_ROOT/
 
 #+begin_src bash
 export ZETAX_ROOT=/path/to/workspace
-export ZETA_INSTALL_PREFIX=$HOME/.local
+export ZETA_INSTALL_ROOT=$HOME/.local/zetax
 #+end_src
 
 首次使用前，建议准备 zeta_forge 工具链：
@@ -37,7 +37,7 @@ cd "$ZETAX_ROOT/zeta_forge"
 * 关键环境变量
 
 - =ZETAX_ROOT=：ZetaX 顶层工作区根目录，例如 =~/git=。
-- =ZETA_INSTALL_PREFIX=：依赖安装前缀，默认 =~/.local=。
+- =ZETA_INSTALL_ROOT= 指定安装根目录，默认 =~/.local/zetax=。
 - =ZETA_3RD_DIR=：第三方源码根目录，默认 =$ZETAX_ROOT/zeta_forge/3rd=。
 - =ZETA_CMAKE_UTIL_DIR=：公共 CMake helper 目录，默认 =$ZETAX_ROOT/zeta_forge/cmake_util=，通常由 =zeta_forge= Builder 注入给 CMake。
 - =ZETA_<NAME>_SRC_DIR=：覆盖某个源码目录，例如 =ZETA_GRPC_SRC_DIR=、=ZETA_TASKFLOW_SRC_DIR=。项目也可以定义自己的源码变量，例如 zpp 使用 =ZETA_ZPP_SRC_DIR=。
@@ -60,7 +60,7 @@ Rust 项目使用 =RustEngine/RustTarget=；Android 使用 =GradleEngine=。
 
 外部项目有三种依赖管理方式：
 
-1. 直接依赖 =ZETA_INSTALL_PREFIX= 中已安装的 gRPC、HPX、Folly、NNG 等库。
+1. 直接依赖 =<root>/<BuildType>= 中已安装的 gRPC、HPX、Folly、NNG 等库。
 2. 项目确有私有依赖时，才在项目自己的 =builder/conanfile.py= 中声明；ZetaX 公共 Conan 依赖不得在外部项目重复声明。
 3. 如果某个依赖组合会被多个项目共享，优先抽象到 Forge =deps= 交付目标 或其他 forge 公共库能力；项目目标本身仍留在项目仓库。
 
@@ -104,7 +104,7 @@ cd "$ZETAX_ROOT/your_project"
 覆盖源码或安装前缀：
 
 #+begin_src bash
-export ZETA_INSTALL_PREFIX=$HOME/.local/zeta
+export ZETA_INSTALL_ROOT=$HOME/.local/zetax
 export ZETA_TASKFLOW_SRC_DIR=$HOME/git/taskflow
 ./zbuild.py rebuild
 #+end_src
@@ -112,7 +112,7 @@ export ZETA_TASKFLOW_SRC_DIR=$HOME/git/taskflow
 * 故障排查
 
 - 找不到 =zeta_forge=：确认 =ZETAX_ROOT=/path/to/workspace= 已设置，并且 =$ZETAX_ROOT/zeta_forge= 存在；未设置 =ZETAX_ROOT= 时，确认外部项目与 =zeta_forge= 是标准兄弟目录布局。
-- 找不到依赖包：确认基础目标已经用 =install= 安装到 =ZETA_INSTALL_PREFIX=，并检查 =CMAKE_PREFIX_PATH=。
+- 找不到依赖包：确认基础目标已经用 =install= 安装到 =<root>/<BuildType>=，并检查 =CMAKE_PREFIX_PATH=。
 - Conan toolchain 不存在：重新运行项目入口并加 =rebuild=，或删除对应 =build/<BUILD_TYPE>/conan= 后重试。
 - 源码路径不对：检查 =ZETA_<NAME>_SRC_DIR= 是否覆盖到了预期 checkout。
 - 构建目录搬迁后 CMake 报错：使用 =rebuild= 清理当前 build type 的 CMake 状态。
@@ -137,9 +137,11 @@ HPX 开发快照使用与上游一致的 stdexec =1d58877ad898fa3422658d47b28f67
 反射、Channelz 和健康检查等 C++ 代码生成使用其中的 schema。
 
 Forge 通过 gRPC 的 =package= 模式消费同 profile 的 =deps= 提供的 Conan
-zlib 和 OpenSSL。显式设置 =ZETA_GRPC_SRC_DIR= 时也使用这组包。安装后的
-=gRPCConfig.cmake= 从匹配的 =deps= 目录加载包，gRPC 的 pkg-config 文件
-通过 Forge 的 profile 专属包名解析到同一组静态库。
+Abseil、zlib 和 OpenSSL。显式设置 =ZETA_GRPC_SRC_DIR= 时也使用这组包。安装后的
+=gRPCConfig.cmake= 从匹配的 =deps= 目录加载包，并通过 CMake 的 Threads 模块
+查找系统线程库。隔离验证时，将 =PKG_CONFIG_LIBDIR= 设为所选前缀下的
+=lib/pkgconfig= 目录，并清空 =PKG_CONFIG_PATH= 。Abseil 保留上游模块名，
+OpenSSL 和 zlib 使用 Forge 为各配置分别指定的模块名。
 
 ** 兼容性与验证边界
 
@@ -147,8 +149,9 @@ zlib 和 OpenSSL。显式设置 =ZETA_GRPC_SRC_DIR= 时也使用这组包。安�
   zpp API 和 Rust FFI 重建要求见 [[file:nng_upgrade.org][NNG 升级与下游适配]]。
 - HPX 包含 TCP 停机、调度器以及 future/sender 修复。发布 HPX 后重建
   =zpp_hpx=，使导出的包记录新提交。见 [[file:hpx_upgrade.org][HPX 主线升级与下游适配]]。
-- gRPC 启用 C++ 代码生成并关闭 archive 下载，Abseil、c-ares、Protobuf 和 RE2
-  来自上游固定源码。
+- gRPC 启用 C++ 代码生成并关闭 archive 下载，c-ares、Protobuf 和 RE2
+  来自上游固定源码。Forge 从 gRPC 固定的 Abseil 修订为每种配置打包一次，
+  供 ClickHouse 和 gRPC 共用。详见[[file:architecture.org::#profile-installation][安装契约]]和[[file:build.org][分段验证]]。
 - Folly 修复 =IOBuf= 链清理和队列对齐，CMake 将 Boost 改为可选，并删除
   =Task::scheduleOn=。使用 =co_withExecutor=，并用新 Folly 包重建静态链接消费者。
 
@@ -169,7 +172,7 @@ Conan 静态包使用同一 profile 的 Forge OpenSSL 和 zlib，启用线程式
 ./zbuild.py install deps --profile release
 #+end_src
 
-下游将 =<prefix>/lib/cmake/zeta_deps/<BuildType>= 加入 =CMAKE_PREFIX_PATH=，
+下游将 =<root>/<BuildType>/lib/cmake/zeta_deps= 加入 =CMAKE_PREFIX_PATH=，
 使 CMake 同时找到 curl 和它的依赖。使用 =find_package(CURL CONFIG REQUIRED)=
 并链接 =CURL::libcurl=。要明确选用这份包，可将 =CURL_DIR= 指向同一目录。
 依赖策略变化时，Forge 会解析新的 Conan lock。发布匹配的 profile 后重新配置下游。

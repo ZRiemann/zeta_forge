@@ -16,6 +16,12 @@ projects consume package configs prepared by =zeta_forge deps= through an explic
 =CMAKE_PREFIX_PATH=. Files under =find_package/= are legacy compatibility modules
 and are not included by the modern shared entrypoint.
 
+Consumers can call =find_package(zpp CONFIG REQUIRED)= before
+=find_package(zpp_nng CONFIG REQUIRED)= within one profile prefix.
+=forge_check_import= records the provider after validating the imported
+library path. Later Forge lookups reject conflicting providers. The helper
+ships with =deps=, so existing prefixes need a new publication to pick it up.
+
 * add_run_target Helper
 
 =add_run_target(exe_target [ARGS <args>...])= creates a CMake custom target named
@@ -38,7 +44,7 @@ authority for default arguments and native working directories. Existing CMake
 =run_<target>= targets remain available. They use CMake's native working-directory
 setting and direct argv quoting, avoiding a second argument parse by =cmake -E chdir=.
 
-During configuration/generation the helper writes schema-one runtime metadata to
+During configuration/generation the helper writes schema 3 runtime metadata to
 =<build>/.zeta-run/<configuration>/<native-target>/=. Executable paths use
 =$<TARGET_FILE:...>=, honoring native output names/directories and configuration.
 Separate raw UTF-8 field files preserve quotes, spaces, Unicode and newlines,
@@ -51,16 +57,19 @@ are build metadata; runtime environment values are not written to these records.
 
 Include the shared helpers unconditionally in the root configuration so each
 configure invalidates previous tokens, even when all run targets are disabled.
-The helper generates metadata only during an explicit CMake configure/generate.
-Changes to CMake sources/options require reconfiguration. =run= does not configure,
-build or scan for registered products. An existing build tree made with older
-helpers needs reconfiguration once; for an already configured Release tree:
+Configuration makes metadata available before compilation. For project-built
+executables a =POST_BUILD= command writes =built.json= after linking. It
+binds the binary digest to the prefix, configuration, target, output path
+and current Forge ownership index. Reconfiguring leaves existing build
+records alone. Imported executables retain their external lifecycle.
+
+=run= only checks the record. After upgrading the helper or changing native
+inputs, build the selected product in its project before running it.
 
 #+begin_src sh
-cmake -S . -B build/Release
+./zbuild.py build <product> --profile release
 #+end_src
 
-This updates build metadata without compiling. Debug has its own configured tree.
 The CMake, Rust and Zig adapters resolve a shared =RunSpec= (executable, argument
 vector, working directory and environment snapshot), then use =launch_run()= and
 the existing foreground process-group/interrupt owner. Rust/Zig keep their explicit

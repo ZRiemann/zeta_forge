@@ -1,23 +1,12 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
+from .conan_metadata import cmake_value
+from .install_layout import DEPS_PATH
+
 MANIFEST_NAME = "openssl-native.json"
-
-
-def _cmake_value(path: Path, name: str) -> str:
-    if not path.is_file():
-        raise RuntimeError(f"Conan OpenSSL metadata is missing: {path}")
-    match = re.search(
-        rf'^set\({re.escape(name)} "([^"]+)"\)$',
-        path.read_text(encoding="utf-8"),
-        re.MULTILINE,
-    )
-    if match is None:
-        raise RuntimeError(f"Conan OpenSSL metadata has no {name}: {path}")
-    return match.group(1)
 
 
 def validate_openssl_package(package_dir: Path) -> None:
@@ -38,8 +27,8 @@ def package_from_generators(generators_dir: Path, build_type: str) -> tuple[str,
             f"Expected one Conan OpenSSL {build_type} data file under {generators_dir}; "
             f"found {len(candidates)}"
         )
-    package_dir = Path(_cmake_value(candidates[0], f"openssl_PACKAGE_FOLDER_{build_type.upper()}"))
-    version = _cmake_value(generators_dir / "OpenSSLConfigVersion.cmake", "PACKAGE_VERSION")
+    package_dir = Path(cmake_value(candidates[0], f"openssl_PACKAGE_FOLDER_{build_type.upper()}"))
+    version = cmake_value(generators_dir / "OpenSSLConfigVersion.cmake", "PACKAGE_VERSION")
     if not package_dir.is_absolute():
         raise RuntimeError(f"Conan OpenSSL package path must be absolute: {package_dir}")
     validate_openssl_package(package_dir)
@@ -56,8 +45,8 @@ def write_openssl_manifest(install_dir: Path, version: str, package_dir: Path) -
 
 
 def read_openssl_manifest(install_prefix: Path) -> Path:
-    manifest = install_prefix / "lib" / "cmake" / "zeta_deps" / "Release" / MANIFEST_NAME
-    hint = "Run zeta_forge/zbuild.py install deps --profile release"
+    manifest = install_prefix / DEPS_PATH / MANIFEST_NAME
+    hint = f"Run zeta_forge/zbuild.py install deps --profile {install_prefix.name.lower()}"
     if not manifest.is_file():
         raise RuntimeError(f"Forge Conan OpenSSL manifest is missing: {manifest}. {hint}")
     try:

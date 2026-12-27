@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
+MANAGED_ABSEIL_VERSION = "20260526.0"
+ABSEIL_REFERENCE = f"abseil/{MANAGED_ABSEIL_VERSION}@zetax/forge"
 MANAGED_BOOST_VERSION = "1.91.0"
 MANAGED_LIBPQ_VERSION = "17.12"
 VERSION_OVERRIDES = {
@@ -44,7 +46,7 @@ TARGET_DEPENDENCIES = {
     # Downstream Folly config consumers also need its dependencies in the deps prefix.
     "deps": (
         "fmt", "spdlog", "gtest", "sqlite3", "boost", "gflags", "glog",
-        "double-conversion", "fast_float", "libcurl", "libpq", "libpqxx", "clickhouse-cpp",
+        "double-conversion", "fast_float", "libcurl", "libpq", "libpqxx", "abseil", "clickhouse-cpp",
         *FOLLY_SUPPORT, *SHARED_TLS_PACKAGES,
     ),
     "hpx": ("boost", "asio", "hwloc", "jemalloc", *SHARED_TLS_PACKAGES),
@@ -54,7 +56,7 @@ TARGET_DEPENDENCIES = {
     ),
 }
 STATIC_PACKAGES = frozenset((
-    "clickhouse-cpp", "libpq", "libpqxx",
+    "abseil", "clickhouse-cpp", "libpq", "libpqxx",
     "asio", "boost", "bzip2", "double-conversion", "fmt", "gflags", "glog", "hwloc",
     "jemalloc", "libcurl", "libevent", "libsodium", "lz4", "snappy", "sqlite3", "xz_utils", "zstd",
     *SHARED_TLS_PACKAGES,
@@ -97,9 +99,10 @@ def resolve_policy(
     env: Mapping[str, str],
     boost_reference: str,
     libpq_reference: str = f"libpq/{MANAGED_LIBPQ_VERSION}",
+    abseil_reference: str = ABSEIL_REFERENCE,
 ) -> NativeConanPolicy:
     packages = TARGET_DEPENDENCIES[target]
-    references = {"boost": boost_reference, "libpq": libpq_reference}
+    references = {"abseil": abseil_reference, "boost": boost_reference, "libpq": libpq_reference}
     requires = tuple(
         references.get(name) or f"{name}/{package_version(name, env)}" for name in packages
     )
@@ -113,5 +116,5 @@ def resolve_policy(
     if target == "folly":
         # Preserve Folly's independent Boost configuration.
         options["boost/*:zlib"] = False
-    # The ClickHouse recipe's zstd range predates the Forge 1.6 baseline.
-    return NativeConanPolicy(requires, options, ("zstd",) if target == "deps" else ())
+    # ClickHouse 2.6.1 predates both the gRPC Abseil LTS and Forge zstd 1.6.
+    return NativeConanPolicy(requires, options, ("abseil", "zstd") if target == "deps" else ())

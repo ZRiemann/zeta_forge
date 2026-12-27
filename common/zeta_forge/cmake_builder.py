@@ -7,12 +7,15 @@ from pathlib import Path
 from typing import Sequence
 
 from .config import RepoConfig
+from .install_layout import InstallLayout
 from .process import cpu_count, run_command
 
 
 @dataclass(frozen=True)
 class CommonBuildArgs:
     build_type: str
+    deps_stage: Path | None = field(default=None, kw_only=True)
+    stage_prefix: Path | None = field(default=None, kw_only=True)
     jobs: int | None = field(default=None, kw_only=True)
     refresh_conan_lock: bool = field(default=False, kw_only=True)
 
@@ -41,6 +44,14 @@ class CMakeProjectBuilder:
         self.conan_toolchain_file = self.conan_generators_dir / "conan_toolchain.cmake"
         self.conan_stamp = self.build_dir / ".conan.stamp"
         self.configure_stamp = self.build_dir / ".configure.stamp"
+
+    @property
+    def layout(self) -> InstallLayout:
+        return self.repo_config.layout(self.args.build_type)
+
+    @property
+    def install_prefix(self) -> Path:
+        return self.args.stage_prefix or self.layout.prefix
 
     @property
     def project_name(self) -> str:
@@ -85,9 +96,36 @@ class CMakeProjectBuilder:
         command.append(f"-DCMAKE_BUILD_TYPE={self.args.build_type}")
         return command
 
+    def workspace_arguments(self) -> list[object]:
+        return [
+            "cmake", "-S", self.source_dir, "-B", self.build_dir, "-G", "Ninja", "-Wno-dev",
+            *self.layout.cmake_arguments(),
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+            f"-DCMAKE_CXX_STANDARD={self.repo_config.cxx_standard}",
+            f"-DZETA_CMAKE_UTIL_DIR={self.repo_config.forge_root / 'cmake_util'}",
+        ]
+
+    def validate_workspace(self, *packages: str) -> None:
+        if not (self.repo_config.forge_root / "cmake_util/common.cmake").is_file():
+            raise RuntimeError(f"Missing Forge CMake helpers under {self.repo_config.forge_root}")
+        if not (self.layout.deps / "ForgePackages.cmake").is_file():
+            raise RuntimeError(
+                f"Missing {self.args.build_type} Forge packages at {self.layout.deps}. "
+                f"Build and install deps --profile {self.args.build_type.lower()} in zeta_forge"
+            )
+
+        for package in packages:
+            directory = self.layout.prefix / "lib/cmake" / package
+            if not (directory / f"{package}Config.cmake").is_file():
+                target = {"HPX": "hpx", "zeta_vault": "zeta_vault_cpp"}.get(package, package)
+                raise RuntimeError(
+                    f"Missing {package} at {directory}. "
+                    f"Build and install {target} --profile {self.args.build_type.lower()} first."
+                )
+
     def static_install_arguments(self) -> tuple[str, ...]:
         return (
-            f"-DCMAKE_INSTALL_PREFIX={self.repo_config.install_prefix}",
+            f"-DCMAKE_INSTALL_PREFIX={self.install_prefix}",
             f"-DCMAKE_CXX_STANDARD={self.repo_config.cxx_standard}",
             "-DBUILD_SHARED_LIBS=OFF",
         )
@@ -103,6 +141,7 @@ class CMakeProjectBuilder:
         return False
 
     def clear_cmake_state(self) -> None:
+        self.configure_stamp.unlink(missing_ok=True)
         cache_path = self.build_dir / "CMakeCache.txt"
         cmake_files = self.build_dir / "CMakeFiles"
         if cache_path.exists():
@@ -119,8 +158,6 @@ class CMakeProjectBuilder:
     def reset_moved_build_state(self) -> None:
         if self.reset_conan_on_move and self.uses_conan:
             self.clear_conan_state()
-        if self.configure_stamp.exists():
-            self.configure_stamp.unlink()
         self.clear_cmake_state()
 
     def should_run_conan(self) -> bool:
@@ -199,7 +236,20 @@ class CMakeProjectBuilder:
         signature = self.build_dir / ".configure.arguments.json"
         command = [str(arg) for arg in self.configure_command()]
         previous = json.loads(signature.read_text()) if signature.is_file() else None
+        prefix = next((arg for arg in command if arg.startswith("-DCMAKE_INSTALL_PREFIX=")), None)
+        cache = self.build_dir / "CMakeCache.txt"
+        if prefix and cache.is_file():
+            cached = cache.read_text(encoding="utf-8", errors="ignore").splitlines()
+            expected = prefix.split("=", 1)[1]
+            if prefix not in (previous or ()) or any(
+                line.startswith(("ZETA_DEPS_CMAKE_DIR:", "ZETA_INSTALL_PREFIX:", "CMAKE_MAP_IMPORTED_CONFIG_"))
+                or (line.startswith("CMAKE_BUILD_TYPE:") and line.partition("=")[2] != self.args.build_type)
+                or (line.startswith("CMAKE_INSTALL_PREFIX:") and line.partition("=")[2] != expected)
+                for line in cached
+            ):
+                self.clear_cmake_state()
         if self.should_configure() or previous != command:
+            self.configure_stamp.unlink(missing_ok=True)
             run_command(command, cwd=self.script_dir, env=self.repo_config.env)
             signature.write_text(json.dumps(command), encoding="utf-8")
             self.configure_stamp.touch()
@@ -225,7 +275,11 @@ class CMakeProjectBuilder:
         prefix: Path | None = None,
         destdir: Path | None = None,
     ) -> None:
-        env = self.repo_config.env if destdir is None else dict(self.repo_config.env, DESTDIR=str(destdir))
+        env = self.repo_config.env.copy()
+        if destdir is None:
+            env.pop("DESTDIR", None)
+        else:
+            env["DESTDIR"] = str(destdir)
         for component in components or (None,):
             command: list[object] = ["cmake", "--install", self.build_dir]
             if prefix is not None:

@@ -60,7 +60,7 @@ class RustWorkspaceTests(unittest.TestCase):
         config = mock.Mock()
         config.env = {}
         config.forge_root = FORGE_ROOT
-        config.install_prefix = root / "install"
+        config.tool_prefix = root / "install"
         project = load_rust_project(root, FORGE_ROOT)
         # Keep coverage of ordinary registry-installed tools alongside repaired tools.
         catalog = replace(project.catalog, cargo_tools={
@@ -272,16 +272,16 @@ class RustWorkspaceTests(unittest.TestCase):
                 mock.patch.object(manager, "require_cargo_tool") as cargo_tool,
                 mock.patch.object(manager, "require_rust_target", side_effect=RuntimeError("missing wasm")) as target,
             ):
-                manager.doctor(capabilities={"dioxus-desktop"})
+                manager.doctor(build_type="Release", capabilities={"dioxus-desktop"})
                 target.assert_not_called()
                 cargo_tool.assert_called_once_with("dioxus-cli")
-                manager.doctor(capabilities=set())
-                manager.doctor(application_tools=False)
+                manager.doctor(build_type="Release", capabilities=set())
+                manager.doctor(build_type="Release", application_tools=False)
                 target.assert_not_called()
                 cargo_tool.assert_called_once()
                 for capability_options in ({}, {"capabilities": {"dioxus-web-fullstack"}}):
                     with self.subTest(options=capability_options), self.assertRaisesRegex(RuntimeError, "missing wasm"):
-                        manager.doctor(**capability_options)
+                        manager.doctor(build_type="Release", **capability_options)
                     target.assert_called_once_with("wasm32-unknown-unknown")
                     target.reset_mock()
 

@@ -48,7 +48,7 @@ git -C "$ZETAX_ROOT/zeta_forge/3rd/nng" describe --tags --exact-match
 #+end_src
 
 If =ZETA_NNG_SRC_DIR= or =ZETA_3RD_DIR= is set, first confirm that the actual input
-is the same commit. Keep =ZETA_INSTALL_PREFIX=, defaulting to =~/.local=;
+is the same commit. Use =<root>/Release= under =ZETA_INSTALL_ROOT= (default =~/.local/zetax=).
 leave runtime configuration and proxy settings unchanged.
 
 * Changes from RC1: 2026-10-22

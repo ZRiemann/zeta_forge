@@ -17,6 +17,7 @@ Zeta Forge 有三个明确用途：
 - [[file:architecture.org][架构设计]]
 - [[file:phase2_native_delivery.org][Phase 2 原生依赖构建与交付设计]]
 - [[file:phase3_build_modularity.org][Phase 3 构建框架模块化提案]]
+- [[file:phase4_profile_isolation.org][Phase 4 Release 与 Debug 安装隔离方案]]
 - [[file:phase3_acceptance.org][Phase 3 整体验收操作手册]]
 - [[file:../project_progress.org][统一进度与 agent 交接]]
 - [[file:third_party_usage.org][外部项目接入]]
@@ -57,7 +58,7 @@ git submodule update --init --recursive
 
 * Debian 系系统准备
 
-** Zeta Trader Release 工作区
+** Zeta Trader 工作区
 
 系统恢复后，将兼容的 =zeta_forge=、=zpp=、=zeta_vault= 和 =zeta_trader= 检出为兄弟目录。
 Trader 需要使用 Forge 发布的 libpqxx 和 ClickHouse C++ 包。由具有本地 =sudo= 权限的
@@ -69,14 +70,14 @@ python3 common/prepare_debian.py --project zeta_trader
 
 入口准备 Debian 构建软件包（含 Owl Linux 桌面链接所需的 =libxdo-dev=）、
 缺失的 Node/npm、Conan、Forge 子模块、项目声明的 Rust
-组件和目标，以及 Release 原生依赖，再获取 Owl 锁定的依赖并运行 Trader 的 =doctor=。
+组件和目标，以及所选配置的原生依赖，再获取 Owl 锁定的依赖并运行 Trader 的 =doctor=。
 准备脚本还会在临时构建目录执行 Trader 的原生 CMake 配置，验证成功后才报告就绪。
 随后可进入 Trader 运行 =./zbuild.py rebuild=。全新工作区准备会构建依赖库和受管的
-Dioxus CLI。此入口面向默认 Release 构建。CTP SDK 文件保存在 Trader 检出中，运行配置
+Dioxus CLI。默认准备 Release，传入 =--profile debug= 可准备 Debug。CTP SDK 文件保存在 Trader 检出中，运行配置
 和数据在启动服务之前恢复。
 
-已有 Forge 管理的 Release 安装前缀也可重新执行同一命令。当暂存的 =deps= 产物标识变化时，
-准备流程会列出受影响的已发布 Release 组件，复用匹配的暂存产物，补建其余组件。
+已有 Forge 管理的当前配置安装前缀也可重新执行同一命令。当暂存的 =deps= 产物标识变化时，
+准备流程会列出受影响的当前配置已发布的组件，复用匹配的暂存产物，补建其余组件。
 Forge 在一次事务中发布相互兼容的组件，然后继续准备下游项目。
 
 ** Forge 宿主机工具和单项工具链
@@ -168,7 +169,7 @@ workspace、toolchain 文件、能力和原生库需求，通过 =[workspace.dep
 release/debug 默认值由公共 CLI 管理。
 
 Dioxus CLI 等 Cargo 工具隔离安装到
-=${ZETA_INSTALL_PREFIX}/share/zeta_forge/rust-tools/<channel>/<tool>/<version>=。
+=~/.local/share/zeta_forge/rust-tools/<channel>/<tool>/<version>=。
 项目命令忽略全局 =PATH= 上的同名程序。=doctor= 只读检查隔离工具。
 所选 Rust 交付物需要的工具缺失或版本不符时，=check=、=build=、=rebuild=、
 =test=、=dev= 和 =fetch= 使用固定工具链与 =--locked= 安装批准版本。
@@ -233,12 +234,12 @@ export ZETA_TASKFLOW_SRC_DIR=/path/to/taskflow
 export ZETA_RAPIDJSON_SRC_DIR=/path/to/rapidjson
 export ZETAX_ROOT=/path/to/zetax-workspace
 export ZETA_3RD_DIR=/path/to/zeta_forge/3rd
-export ZETA_INSTALL_PREFIX=/path/to/install/prefix
+export ZETA_INSTALL_ROOT=/path/to/install/root
 #+end_src
 
 如果没有显式覆盖，第三方源码路径默认使用 =3rd/= 下对应的 submodule 路径。
 
-=ZETA_INSTALL_PREFIX= 默认值为 =~/.local=。
+=ZETA_INSTALL_ROOT= 默认值为 =~/.local/zetax= ，按配置选择 Release 或 Debug 子目录。
 
 * 工作区目标入口示例
 
@@ -254,7 +255,7 @@ export ZETA_INSTALL_PREFIX=/path/to/install/prefix
 
 =deps= 是 =zpp=、=zeta_trader= 等外部项目消费公共 C++ package config 的统一 Conan 入口。
 显式 =install deps= 将 Conan package 文件发布到
-=${ZETA_INSTALL_PREFIX}/lib/cmake/zeta_deps/<BUILD_TYPE>=。外部项目应消费该安装环境，
+=<root>/<BUILD_TYPE>/lib/cmake/zeta_deps=。外部项目应消费该安装环境，
 不要为 =spdlog=、=fmt=、=GTest=、=SQLite3= 等共享依赖重复维护自己的 Conan 依赖图。
 
 * 外部 zpp 入口
@@ -276,7 +277,7 @@ cd "$ZETAX_ROOT/zpp"
 
 * 当前说明
 
-- gRPC 使用 Forge Conan 提供的 zlib 和 OpenSSL。其源码提供其余核心 RPC 依赖，包括 Abseil、Protobuf、c-ares、RE2、upb、utf8_range、xxhash 和 address_sorting。
+- gRPC 使用 Forge Conan 提供的 zlib、OpenSSL 和 Abseil。Forge 按 gRPC 固定的 Abseil 源码打包供 ClickHouse 与 gRPC 共用。其余随附依赖包括 Protobuf、c-ares、RE2、upb、utf8_range、xxhash 和 address_sorting。
 - HPX 默认关闭 examples、tests 及性能测试目标；保留 =hpxdep=、=inspect= 工具，并继续安装 =hpx_stat_viewer.py=。
 - HPX 通过 =HPX_WITH_FETCH_STDEXEC=ON= 固定获取 =1d58877ad898fa3422658d47b28f67deb9c10e80= 的 stdexec，与托管的 =3rd/hpx= 快照一致。
 - gRPC 的测试/工具生态依赖，例如 benchmark、bloaty、googletest、googleapis、xDS、Envoy API、protoc-gen-validate 和 OpenTelemetry C++，默认不作为 Zeta Forge 开发依赖安装。

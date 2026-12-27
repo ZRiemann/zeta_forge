@@ -27,7 +27,6 @@ from zeta_forge.cmake_engine import CMAKE_ACTIONS, CMakeEngine
 from zeta_forge.conan_state import write_json
 from zeta_forge.native_artifacts import make_receipt
 
-from builder.deps.project import DepsBuilder
 from builder.grpc.project import GrpcBuilder
 from builder.project import ForgeEngine
 from builder.project import project as forge_project
@@ -66,12 +65,12 @@ class FixtureBuilder(CMakeProjectBuilder):
             "-G",
             "Ninja",
             f"-DCMAKE_BUILD_TYPE={self.args.build_type}",
-            f"-DCMAKE_INSTALL_PREFIX={self.repo_config.install_prefix}",
+            f"-DCMAKE_INSTALL_PREFIX={self.install_prefix}",
         ]
 
 
 @unittest.skipUnless(
-    all(shutil.which(tool) for tool in ("cmake", "ninja")),
+    all(shutil.which(tool) for tool in ("cmake", "ninja", "cc")),
     "gRPC package fixture tools unavailable",
 )
 class GrpcPackageTests(unittest.TestCase):
@@ -81,17 +80,27 @@ class GrpcPackageTests(unittest.TestCase):
             grpc = root / "grpc"
             for name in ("abseil-cpp", "cares/cares", "grpc-proto", "protobuf", "re2"):
                 (grpc / "third_party" / name).mkdir(parents=True)
+            (grpc / "third_party/re2/re2.pc").write_text("libdir=@libdir@\nincludedir=@includedir@\n")
             (grpc / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.22)\n"
-                "project(grpc NONE)\n"
+                "project(grpc C)\n"
                 "find_package(ZLIB REQUIRED)\nfind_package(OpenSSL REQUIRED)\n"
                 "install(FILES gRPCConfig.cmake DESTINATION lib/cmake/grpc)\n"
+                "install(FILES protobuf-config.cmake DESTINATION lib/cmake/protobuf)\n"
+                "install(FILES utf8_range-config.cmake DESTINATION lib/cmake/utf8_range)\n"
                 "install(FILES grpc.pc DESTINATION lib/pkgconfig)\n",
                 encoding="utf-8",
             )
             (grpc / "gRPCConfig.cmake").write_text(
                 "add_library(gRPC::grpc++ INTERFACE IMPORTED)\n"
-                "target_link_libraries(gRPC::grpc++ INTERFACE OpenSSL::SSL ZLIB::ZLIB)\n",
+                "target_link_libraries(gRPC::grpc++ INTERFACE OpenSSL::SSL ZLIB::ZLIB Threads::Threads)\n",
+                encoding="utf-8",
+            )
+            (grpc / "protobuf-config.cmake").write_text(
+                "if(NOT TARGET utf8_range)\n  find_package(utf8_range CONFIG)\nendif()\n"
+            )
+            (grpc / "utf8_range-config.cmake").write_text(
+                "add_library(utf8_range::utf8_range INTERFACE IMPORTED)\n",
                 encoding="utf-8",
             )
             (grpc / "grpc.pc").write_text(
@@ -100,16 +109,16 @@ class GrpcPackageTests(unittest.TestCase):
             source_config = ForgeEngine(ROOT / "zbuild.py").config
             config = replace(
                 source_config,
-                install_prefix=root / "published",
-                env={**source_config.env, "ZETA_DEPS_STAGE": str(root / "deps")},
+                install_root=root / "published",
                 source_dirs={**source_config.source_dirs, "ZETA_GRPC_SRC_DIR": grpc},
             )
             builder = GrpcBuilder(
                 script_path=root / "builder/grpc/project.py", repo_config=config,
-                args=CommonBuildArgs("Release"),
+                args=CommonBuildArgs("Release", deps_stage=root / "deps"),
             )
             builder.deps_config.mkdir(parents=True)
             for package, recipe, targets in (
+                ("absl", "abseil", ("absl::strings", "absl::int128")),
                 ("ZLIB", "zlib", ("ZLIB::ZLIB",)),
                 ("OpenSSL", "openssl", ("OpenSSL::SSL", "OpenSSL::Crypto")),
             ):
@@ -127,30 +136,37 @@ class GrpcPackageTests(unittest.TestCase):
                         f'target_link_directories({target} INTERFACE "$<$<CONFIG:Release>:{folder}/lib>")\n',
                         "endif()\n",
                     ))
-                (builder.deps_config / f"{package}Config.cmake").write_text(
+                filename = "absl-config.cmake" if package == "absl" else f"{package}Config.cmake"
+                (builder.deps_config / filename).write_text(
                     "".join(target_lines), encoding="utf-8",
                 )
+            self.assertIn("-DgRPC_ABSL_PROVIDER=package", builder.configure_command())
             builder.prepare()
             builder.install()
             self.assertEqual(
-                (config.install_prefix / "lib/pkgconfig/grpc.pc").read_text(),
+                (builder.install_prefix / "lib/pkgconfig/re2.pc").read_text(),
+                "libdir=${pcfiledir}/..\nincludedir=${pcfiledir}/../../include\n",
+            )
+            self.assertEqual(
+                (builder.install_prefix / "lib/pkgconfig/grpc.pc").read_text(),
                 "Requires.private: libcares zeta-forge-openssl-release re2 zeta-forge-zlib-release\n",
             )
-            shared = config.install_prefix / "lib/cmake/zeta_deps/Release"
-            shared.parent.mkdir(parents=True)
+            shared = builder.install_prefix / "lib/cmake/zeta_deps"
+            shared.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(builder.deps_config, shared)
 
             consumer = root / "consumer"
             consumer.mkdir()
             project = consumer / "CMakeLists.txt"
-            preamble = "cmake_minimum_required(VERSION 3.22)\nproject(consumer NONE)\n"
+            preamble = "cmake_minimum_required(VERSION 3.22)\nproject(consumer C)\n"
             invocation = [
                 "cmake", "-S", str(consumer), "-B", str(consumer / "build"),
-                "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={config.install_prefix}",
+                "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={builder.install_prefix}",
             ]
             project.write_text(
-                preamble + "find_package(gRPC CONFIG REQUIRED)\n"
-                "if(NOT TARGET OpenSSL::Crypto OR NOT TARGET ZLIB::ZLIB)\n"
+                preamble + "find_package(Protobuf CONFIG REQUIRED)\nfind_package(gRPC CONFIG REQUIRED)\n"
+                "if(NOT TARGET OpenSSL::Crypto OR NOT TARGET ZLIB::ZLIB OR "
+                "NOT TARGET absl::strings OR NOT TARGET utf8_range::utf8_range OR NOT TARGET Threads::Threads)\n"
                 '  message(FATAL_ERROR "Missing shared dependencies")\nendif()\n',
                 encoding="utf-8",
             )
@@ -163,7 +179,7 @@ class GrpcPackageTests(unittest.TestCase):
                 encoding="utf-8",
             )
             result = subprocess.run(
-                [*invocation, f"-DCMAKE_PREFIX_PATH={config.install_prefix};{shared}"],
+                [*invocation, f"-DCMAKE_PREFIX_PATH={builder.install_prefix};{shared}"],
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -177,6 +193,14 @@ class GrpcPackageTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("already defined by a different provider", result.stderr)
 
+            project.write_text(
+                preamble + "add_library(absl::strings INTERFACE IMPORTED)\n"
+                "find_package(Protobuf CONFIG REQUIRED)\n"
+            )
+            result = subprocess.run(invocation, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("absl::strings is already defined by a different provider", result.stderr)
+
 
 class NativeDeliveryTests(unittest.TestCase):
     def test_workspace_preparation_upgrades_only_affected_published_targets(self) -> None:
@@ -184,7 +208,8 @@ class NativeDeliveryTests(unittest.TestCase):
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)
             prefix = engine.root / "published"
-            engine.config = replace(engine.config, install_prefix=prefix)
+            engine.config = replace(engine.config, install_root=prefix)
+            prefix /= "Release"
             source = {"path": str(engine.root), "revision": "fixture", "dirty": False}
 
             def stage(name: str, content: str, profile: str = "release") -> None:
@@ -260,7 +285,7 @@ class NativeDeliveryTests(unittest.TestCase):
                 self.assertEqual((prefix / "release-hpx.a").read_text(), "already staged HPX with the new deps")
                 self.assertEqual((prefix / "release-grpc.a").read_text(), "new release grpc")
                 self.assertEqual((prefix / "release-folly.a").read_text(), "new release folly")
-                self.assertEqual((prefix / "debug-grpc.a").read_text(), "old debug grpc")
+                self.assertEqual((prefix.parent / "Debug/debug-grpc.a").read_text(), "old debug grpc")
 
                 built.reset_mock()
                 published.reset_mock()
@@ -309,7 +334,7 @@ class NativeDeliveryTests(unittest.TestCase):
                 "install(TARGETS two RUNTIME DESTINATION bin COMPONENT two)\n",
                 encoding="utf-8",
             )
-            config = SimpleNamespace(env=dict(os.environ), install_prefix=root / "install")
+            config = replace(ForgeEngine(ROOT / "zbuild.py").config, install_root=root / "install")
 
             def factory(req, names):
                 return FixtureBuilder(
@@ -338,8 +363,8 @@ class NativeDeliveryTests(unittest.TestCase):
             self.assertEqual(cli(project, ["rebuild", "one", "--dry-run"]), 0)
             self.assertEqual(sorted(root.rglob("*")), before)
             self.assertEqual(cli(project, ["install", "one", "--profile", "debug"]), 0)
-            self.assertTrue((root / "install/bin/one").is_file())
-            self.assertFalse((root / "install/bin/two").exists())
+            self.assertTrue((root / "install/Debug/bin/one").is_file())
+            self.assertFalse((root / "install/Debug/bin/two").exists())
             self.assertFalse((root / "build/Debug/two").exists())
             self.assertEqual(cli(project, ["test", "one", "--profile", "debug"]), 0)
             (root / "build/Release").mkdir()
@@ -348,14 +373,14 @@ class NativeDeliveryTests(unittest.TestCase):
             self.assertEqual(cli(project, ["clean", "one", "--profile", "debug"]), 0)
             self.assertFalse((root / "build/Debug").exists())
             self.assertTrue((root / "build/Release/keep").exists())
-            self.assertTrue((root / "install/bin/one").exists())
+            self.assertTrue((root / "install/Debug/bin/one").exists())
             self.assertTrue((root / "data").is_dir())
 
     def test_forge_install_does_not_publish_unselected_dependency(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zbuild-install-") as directory:
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)
-            engine.config = replace(engine.config, install_prefix=engine.root / "published")
+            engine.config = replace(engine.config, install_root=engine.root / "published")
             seed_stage(engine, "deps")
             deps = engine.require_built(request("build"), "deps")
             seed_stage(engine, "grpc", {"deps": deps["artifact_id"]})
@@ -371,8 +396,8 @@ class NativeDeliveryTests(unittest.TestCase):
                     engine.execute(request("install"), ("grpc",))
                 engine.execute(request("install"), ("deps",))
                 engine.execute(request("install"), ("folly",))
-            self.assertTrue((engine.config.install_prefix / "old.a").is_file())
-            owners = engine.config.install_prefix / "share/zeta_forge/native/owners.json"
+            self.assertTrue((engine.config.layout("Release").prefix / "old.a").is_file())
+            owners = engine.config.layout("Release").prefix / "share/zeta_forge/native/owners.json"
             self.assertEqual(
                 set(json.loads(owners.read_text(encoding="utf-8"))["owners"]),
                 {"release:deps", "release:folly"},
@@ -395,24 +420,24 @@ class NativeDeliveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="zbuild-install-") as directory:
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)
-            engine.config = replace(engine.config, install_prefix=engine.root / "published")
+            engine.config = replace(engine.config, install_root=engine.root / "published")
             seed_stage(engine, "grpc")
             with self.assertRaisesRegex(RuntimeError, "stage does not record required dependencies: deps"):
                 engine.execute(request("install"), ("grpc",))
-            self.assertFalse((engine.config.install_prefix / "old.a").exists())
+            self.assertFalse((engine.config.layout("Release").prefix / "old.a").exists())
 
     def test_forge_install_requires_successful_builds(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zbuild-install-") as directory:
             engine = ForgeEngine(ROOT / "zbuild.py")
             engine.root = Path(directory)
-            engine.config = replace(engine.config, install_prefix=engine.root / "published")
+            engine.config = replace(engine.config, install_root=engine.root / "published")
             seed_stage(engine, "deps")
             deps = engine.require_built(request("build"), "deps")
             seed_stage(engine, "grpc", {"deps": deps["artifact_id"]})
             with mock.patch.object(engine, "builder", side_effect=AssertionError("builder used")):
                 with self.assertRaisesRegex(RuntimeError, "build hpx --profile release"):
                     engine.execute(request("install"), ("grpc", "hpx"))
-            self.assertFalse((engine.config.install_prefix / "old.a").exists())
+            self.assertFalse((engine.config.layout("Release").prefix / "old.a").exists())
 
     def test_failed_forge_build_invalidates_completion_stamp(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zbuild-build-") as directory:
@@ -489,11 +514,11 @@ class NativeDeliveryTests(unittest.TestCase):
                 "install(FILES ${CMAKE_CURRENT_BINARY_DIR}/internal.cmake "
                 "DESTINATION lib/cmake/fixture)\n"
             )
-            config = SimpleNamespace(env=dict(os.environ), install_prefix=stage)
+            config = SimpleNamespace(env=dict(os.environ))
             builder = FixtureBuilder(
                 script_path=root / "zbuild.py",
                 repo_config=config,
-                args=CommonBuildArgs("Release"),
+                args=CommonBuildArgs("Release", stage_prefix=stage),
             )
             builder.build(jobs=2)
             builder.install(prefix=stage)

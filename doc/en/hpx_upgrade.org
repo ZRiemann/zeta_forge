@@ -37,8 +37,7 @@ jemalloc, networking and the MPI parcelport
 remain enabled. Upstream examples/tests remain disabled and tools remain enabled.
 
 Source overrides (=ZETA_HPX_SRC_DIR= / =ZETA_3RD_DIR=) must select the intended
-checkout. The installation prefix remains =ZETA_INSTALL_PREFIX=, defaulting to
-=~/.local=. No proxy, application JSON or HPX INI settings are rewritten.
+checkout. Release uses =<root>/Release= under =ZETA_INSTALL_ROOT= (default =~/.local/zetax=). No proxy, application JSON or HPX INI settings are rewritten.
 
 * Changes from the previous snapshot: 2026-10-22
 

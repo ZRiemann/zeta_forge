@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import native_transaction as transaction
 from .build_log import log
-from .build_ops import validate_generated_path
 from .native_artifacts import relative_link_target, require_receipt
-from .state_io import writer_lock
+from .state_io import digest_bytes
 
 LINK_NAMES = re.compile(
     rb'find_(?:dependency|package)\s*\(\s*"?([\w.+-]+)|\b([\w.+-]+)::',
@@ -32,12 +30,6 @@ class SelectedStage:
     @property
     def key(self) -> str:
         return f"{self.profile}:{self.target}"
-
-
-def content_equal(left: dict | None, right: dict | None) -> bool:
-    if left is None or right is None:
-        return left is right
-    return all(left.get(key) == right.get(key) for key in ("kind", "sha256", "target"))
 
 
 def relocate_metadata(
@@ -67,12 +59,12 @@ def normalize_hpx_metadata(data: bytes, relative: str, build: Path) -> bytes:
     """Remove HPX's build-tree settings from its installed package config."""
     if relative == "lib/cmake/HPX/HPXCacheVariables.cmake":
         binary_dir = re.escape(os.fsencode(build))
-        return re.sub(rb'^set\(HPX_BINARY_DIR "?' + binary_dir + rb'"?\)\n', b"", data, flags=re.M)
+        return re.sub(rb'^set\(HPX_BINARY_DIR "?' + binary_dir + rb'"?\)\n', b"", data, flags=re.MULTILINE)
     if relative == "lib/cmake/HPX/HPXConfig.cmake":
         stdexec = re.escape(os.fsencode(build / "_deps" / "stdexec-src"))
         # The installed Stdexec target already points to the packaged headers.
         return re.sub(
-            rb'^  set\(Stdexec_ROOT "' + stdexec + rb'"\)\n', b"", data, flags=re.M,
+            rb'^  set\(Stdexec_ROOT "' + stdexec + rb'"\)\n', b"", data, flags=re.MULTILINE,
         )
     return data
 
@@ -156,7 +148,7 @@ def check_dependencies(owners: dict) -> None:
 
 def upgrade_dependents(prefix: Path, profile: str, target: str, artifact_id: str) -> tuple[str, ...]:
     """Find published same-profile consumers affected by replacing an artifact."""
-    owners = transaction.ownership_index(prefix / transaction.STATE_PATH)["owners"]
+    owners = transaction.ownership_index(prefix)["owners"]
     installed = owners.get(f"{profile}:{target}")
     if installed is None or installed["artifact_id"] == artifact_id:
         return ()
@@ -173,9 +165,15 @@ def upgrade_dependents(prefix: Path, profile: str, target: str, artifact_id: str
     return tuple(sorted(affected - {target}))
 
 
+@dataclass(frozen=True)
+class Candidate:
+    identity: dict
+    source: Path | bytes
+
+
 def collect_owner(
-    selected: SelectedStage, work: Path, prefix: Path, forge_root: Path
-) -> tuple[dict, dict[str, Path]]:
+    selected: SelectedStage, prefix: Path, forge_root: Path
+) -> tuple[dict, dict[str, Candidate]]:
     files = {}
     candidates = {}
     metadata = []
@@ -184,15 +182,17 @@ def collect_owner(
             continue
         relative = entry["path"]
         transaction.public_path(prefix, relative)
-        source = selected.path / relative
-        candidate = work / relative
+        # require_receipt has checked every stage entry. Keep only relocated
+        # metadata in memory and defer copying payloads until the diff is known.
+        identity = {key: value for key, value in entry.items() if key != "path"}
+        path = selected.path / relative
+        source: Path | bytes = path
         if entry["kind"] == "symlink":
             relative_link_target(relative, entry["target"])
-        transaction.copy_entry(source, candidate)
-        if transaction.file_identity(candidate) != {key: value for key, value in entry.items() if key != "path"}:
-            raise RuntimeError(f"Native stage artifact changed during snapshot: {source}")
-        if entry["kind"] == "file" and candidate.suffix in {".cmake", ".pc"}:
-            data = candidate.read_bytes()
+        elif path.suffix in {".cmake", ".pc"}:
+            data = path.read_bytes()
+            if digest_bytes(data) != identity["sha256"]:
+                raise RuntimeError(f"Native stage metadata changed: {path}")
             metadata.append(data)
             updated = data
             if selected.target == "hpx":
@@ -203,9 +203,10 @@ def collect_owner(
             except RuntimeError as error:
                 raise RuntimeError(f"{error}: {relative}") from error
             if updated != data:
-                candidate.write_bytes(updated)
-        files[relative] = transaction.file_identity(candidate)
-        candidates[relative] = candidate
+                source = updated
+                identity["sha256"] = digest_bytes(updated)
+        files[relative] = identity
+        candidates[relative] = Candidate(identity, source)
     return {
         "target": selected.target,
         "profile": selected.profile,
@@ -226,14 +227,14 @@ def collect_paths(owners: dict, prefix: Path) -> dict[str, tuple[dict, set[str]]
                 paths[relative] = identity, {key}
                 continue
             expected, keys = paths[relative]
-            if not content_equal(identity, expected):
+            if identity != expected:
                 raise RuntimeError(f"Conflicting native owners for {relative}: {', '.join(sorted(keys | {key}))}")
             keys.add(key)
     return paths
 
 
 def publication_changes(
-    prefix: Path, previous: dict, owners: dict, selected: set[str], candidates: dict[str, Path]
+    prefix: Path, previous: dict, owners: dict, selected: set[str], candidates: dict[str, Candidate]
 ) -> dict:
     old_paths = collect_paths(previous, prefix)
     new_paths = collect_paths(owners, prefix)
@@ -243,7 +244,7 @@ def publication_changes(
     for relative in sorted(affected):
         destination = transaction.public_path(prefix, relative)
         old, _ = old_paths.get(relative, (None, set()))
-        new, keys = new_paths.get(relative, (None, set()))
+        new, _ = new_paths.get(relative, (None, set()))
         actual = transaction.file_identity(destination)
         if new is None:
             if actual is not None and actual == old:
@@ -251,22 +252,24 @@ def publication_changes(
             continue
         if relative not in candidates:
             continue
-        if content_equal(new, actual):
-            for key in keys:
-                owners[key]["files"][relative] = actual
+        if new == actual:
             if old is None:
                 log("I", f"adopt identical native file {destination}")
             continue
         if actual is not None and actual != old:
             raise RuntimeError(f"Native publication conflict at {destination}: found {actual}, expected {new}")
         candidate = candidates[relative]
-        replacement = transaction.file_identity(candidate)
-        if not content_equal(replacement, new):
+        replacement = candidate.identity
+        if replacement != new:
             raise RuntimeError(f"Conflicting native publication candidates for {destination}")
-        for key in keys:
-            owners[key]["files"][relative] = replacement
-        changes[relative] = (actual, replacement, candidate)
+        changes[relative] = (actual, replacement, candidate.source)
     return changes
+
+
+def _check_profiles(prefix: Path, stages: tuple[tuple[str, str, Path], ...]) -> None:
+    profiles = {profile for _, profile, _ in stages}
+    if len(profiles) != 1 or prefix.name not in ("Release", "Debug") or profiles != {prefix.name.lower()}:
+        raise RuntimeError(f"Native publication profile mismatch at {prefix}: {sorted(profiles)}")
 
 
 def publish(
@@ -276,49 +279,63 @@ def publish(
     *,
     required_dependencies: dict[str, tuple[str, ...]] | None = None,
 ) -> None:
-    if not prefix.is_absolute() or prefix.is_symlink():
-        raise RuntimeError(f"Invalid native publication prefix: {prefix}")
-    prefix = prefix.resolve()
+    _check_profiles(prefix, stages)
+    with transaction.locked_prefix(prefix) as locked:
+        publish_locked(locked, forge_root, stages, required_dependencies=required_dependencies)
+
+
+def publish_locked(
+    prefix: Path,
+    forge_root: Path,
+    stages: tuple[tuple[str, str, Path], ...],
+    *,
+    required_dependencies: dict[str, tuple[str, ...]] | None = None,
+) -> None:
+    """Publish under an already recovered prefix lock, acquired after stage locks."""
+    _check_profiles(prefix, stages)
     state = prefix / transaction.STATE_PATH
-    validate_generated_path(state / "writer.lock", prefix)
-    with writer_lock(state / "writer.lock"):
-        transaction.recover_transaction(prefix, state)
-        previous = transaction.ownership_index(state)["owners"]
-        owners = {key: {**record, "files": dict(record["files"])} for key, record in previous.items()}
-        selected_keys = set()
-        with tempfile.TemporaryDirectory(dir=state, prefix=".draft-") as directory:
-            work = Path(directory)
-            candidates = {}
-            for target, profile, path in stages:
-                try:
-                    current = require_receipt(path, target, profile)
-                    required = (required_dependencies or {}).get(target, ())
-                    if missing := set(required) - current["dependencies"].keys():
-                        raise RuntimeError(
-                            f"stage does not record required dependencies: {', '.join(sorted(missing))}"
-                        )
-                except (OSError, RuntimeError) as error:
-                    raise RuntimeError(
-                        f"{target} has no valid {profile} build; "
-                        f"run ./zbuild.py build {target} --profile {profile} first. {error}"
-                    ) from error
-                stage = SelectedStage(target, profile, path, current)
-                selected_keys.add(stage.key)
-                log("I", f"publish target={target} profile={profile} build={current['build_id'][:12]}")
-                record, files = collect_owner(stage, work / "candidates" / stage.key, prefix, forge_root)
-                owners[stage.key] = record
-                candidates.update(files)
-            check_dependencies(owners)
-            changes = publication_changes(prefix, previous, owners, selected_keys, candidates)
-            index = {"schema": transaction.SCHEMA, "transaction": uuid.uuid4().hex, "owners": owners}
-            transaction.prepare_transaction(prefix, work, changes, index)
-            pending = state / "pending"
-            work.rename(pending)
-            transaction.sync_directory(state)
-            try:
-                transaction.apply_transaction(prefix, state, pending)
-            except BaseException:
+    previous_index = transaction.ownership_index(prefix)
+    previous = previous_index["owners"]
+    owners = previous.copy()
+    selected_keys = set()
+    candidates = {}
+    for target, profile, path in stages:
+        try:
+            current = require_receipt(path, target, profile)
+            required = (required_dependencies or {}).get(target, ())
+            if missing := set(required) - current["dependencies"].keys():
+                raise RuntimeError(
+                    f"stage does not record required dependencies: {', '.join(sorted(missing))}"
+                )
+        except (OSError, RuntimeError) as error:
+            raise RuntimeError(
+                f"{target} has no valid {profile} build; "
+                f"run ./zbuild.py build {target} --profile {profile} first. {error}"
+            ) from error
+        stage = SelectedStage(target, profile, path, current)
+        selected_keys.add(stage.key)
+        log("I", f"publish target={target} profile={profile} build={current['build_id'][:12]}")
+        record, files = collect_owner(stage, prefix, forge_root)
+        owners[stage.key] = record
+        candidates.update(files)
+    check_dependencies(owners)
+    changes = publication_changes(prefix, previous, owners, selected_keys, candidates)
+    if not changes and owners == previous:
+        log("I", f"native publication unchanged at {prefix}")
+        return
+    with transaction.publication_draft(prefix) as work:
+        index = {"schema": transaction.SCHEMA, "transaction": uuid.uuid4().hex, "owners": owners}
+        transaction.prepare_transaction(prefix, work, changes, index, previous=previous_index)
+        pending = state / "pending"
+        work.rename(pending)
+        transaction.sync_directory(state)
+        try:
+            transaction.apply_transaction(prefix, state, pending)
+        except BaseException:
+            # After the index rename the commit may still be awaiting fsync.
+            # Keep pending for a later locked recovery in that case.
+            if (pending / "owners.json").exists():
                 transaction.recover_transaction(prefix, state)
-                raise
-            transaction.recover_transaction(prefix, state)
-            log("I", f"published {', '.join(sorted(selected_keys))} to {prefix}")
+            raise
+        transaction.retire_transaction(state, index["transaction"])
+        log("I", f"published {', '.join(sorted(selected_keys))} to {prefix}")

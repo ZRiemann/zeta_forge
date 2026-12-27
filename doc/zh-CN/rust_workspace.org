@@ -57,7 +57,7 @@ NNG 由 Forge 管理源码、构建和安装；Cargo 继续禁用 vendored NNG�
 构建预检和项目的 =doctor= 按本次选定的交付项和平台检查能力。宿主机准备仍安装项目声明的全部能力所需的 Rust 目标。
 Web 项目如需在 release 构建中去掉 DWARF 调试符号，可在项目构建定义中设置 =RustTarget(..., web_release_debug_symbols=False)=。Forge 此时向 Dioxus release build 传入 =--debug-symbols false=；其他目标及 debug profile 保持 Dioxus 默认值。
 
-Cargo 工具按工具链、名称、版本隔离在 =${ZETA_INSTALL_PREFIX}/share/zeta_forge/rust-tools/<channel>/<tool>/<version>/bin=，不回退全局 =PATH=。=doctor= 只读检查并在缺失时报告路径。所选 Rust 交付项需要的工具缺失或版本不符时，=check=、=build=、=rebuild=、=test=、=dev= 和 =fetch= 使用固定工具链与 =--locked= 安装 Forge 批准的版本。工具准备在全部预检完成后、构建及 rebuild 清理前执行；安装需要访问 crate registry，失败时不清理项目构建产物。通过消费项目准备所选工具：
+Cargo 工具按工具链、名称、版本隔离在 =~/.local/share/zeta_forge/rust-tools/<channel>/<tool>/<version>/bin=，不回退全局 =PATH=。=doctor= 只读检查并在缺失时报告路径。所选 Rust 交付项需要的工具缺失或版本不符时，=check=、=build=、=rebuild=、=test=、=dev= 和 =fetch= 使用固定工具链与 =--locked= 安装 Forge 批准的版本。工具准备在全部预检完成后、构建及 rebuild 清理前执行；安装需要访问 crate registry，失败时不清理项目构建产物。通过消费项目准备所选工具：
 
 #+begin_src bash
 # In a consuming project; installs the approved tool and fetches locked inputs.

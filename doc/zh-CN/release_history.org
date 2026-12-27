@@ -5,6 +5,20 @@
 
 * 发布历史
 
+** v2.0.0 - 2026-12-27T11:54:32Z
+:PROPERTIES:
+:CUSTOM_ID: v2.0.0
+:END:
+
+*** 变更
+- 完成 Forge Phase 4。原生包默认安装在 =~/.local/zetax= 下的 =Release= 和 =Debug= 目录。使用 =ZETA_INSTALL_ROOT= 替换 =ZETA_INSTALL_PREFIX= 和 =ZETA_DEPS_CMAKE_DIR=。升级时配套更新下游仓库，按配置重新构建和发布。原有平铺安装需另行迁移。
+- 按所选配置校验 CMake 导入目标、Rust 原生依赖和可执行文件构建记录。Forge deps 统一采用 gRPC 指定的 Abseil 修订。
+- 按配置串行发布，支持中断恢复并跳过未变化的文件写入。Trader 工作区准备支持两种配置。
+
+*** 验证
+- Phase 4 配套工作树通过两种安装顺序验证，四个前缀合计通过 20 项 Forge 消费者测试和 160 项 Vault 测试。Android 双配置主机侧验证通过。见[[file:../project_progress.org::#phase-4][验收记录]]。
+- 虚拟机断电恢复及隔离环境重复部署留待补测。Pixel 8 真机验证继续暂停。GPU 退出验证由 Practice 负责。
+
 ** v1.31.0 - 2026-12-01T01:17:15Z
 :PROPERTIES:
 :CUSTOM_ID: v1.31.0

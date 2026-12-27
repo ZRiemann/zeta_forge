@@ -61,12 +61,14 @@ class HpxBuilder(ForgeConanProjectBuilder):
         if destdir is None:
             return
 
-        package = destdir_path(destdir, prefix or self.repo_config.install_prefix) / "lib/cmake/HPX"
+        package = destdir_path(destdir, prefix or self.install_prefix) / "lib/cmake/HPX"
         private = package / "forge-deps"
         private.mkdir()
         compat = self.script_dir / "cmake/conan_compat/packages"
         shutil.copy2(self.conan_generators_dir / "cmakedeps_macros.cmake", private)
-        shutil.copy2(compat / "ForgeHPXConanPath.cmake", private)
+        (private / "ForgeHPXConanPath.cmake").write_text(
+            'set(_hpx_conan_generators_dir "${CMAKE_CURRENT_LIST_DIR}")\n', encoding="utf-8",
+        )
         for name, module, find in (
             ("Asio", "HPX_SetupAsio.cmake", "find_package(Asio 1.12.0)"),
             ("Hwloc", "HPX_FindHwloc.cmake", "find_package(Hwloc)"),
@@ -95,7 +97,7 @@ class HpxBuilder(ForgeConanProjectBuilder):
             "-DHPX_WITH_MALLOC=jemalloc",
             "-DHPX_WITH_NETWORKING=ON",
             "-DHPX_WITH_PARCELPORT_MPI=ON",
-            f"-DCMAKE_INSTALL_PREFIX={self.repo_config.install_prefix}",
+            f"-DCMAKE_INSTALL_PREFIX={self.install_prefix}",
             "-DHPX_WITH_FETCH_ASIO=OFF",
             "-DHPX_WITH_FETCH_BOOST=OFF",
             "-DHPX_WITH_FETCH_HWLOC=OFF",
@@ -104,7 +106,6 @@ class HpxBuilder(ForgeConanProjectBuilder):
             f"-DHPX_WITH_GIT_COMMIT={source_commit}",
             f"-DHPX_WITH_GIT_COMMIT_SHORT={source_commit[:7]}",
             "-DHPX_WITH_PKGCONFIG=OFF",
-            "-DBUILD_TESTING=OFF",
             "-DBUILD_SHARED_LIBS=OFF",
             "-DHPX_WITH_STATIC_LINKING=ON",
             "-DHPX_WITH_TESTS=OFF",

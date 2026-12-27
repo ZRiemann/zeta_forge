@@ -50,12 +50,6 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
   set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} -s")
 endif()
 
-# zeta_forge builders pass CMAKE_PREFIX_PATH explicitly. For manual CMake
-# invocations, prefer the configured forge install prefix if it is available.
-if(DEFINED ENV{ZETA_INSTALL_PREFIX} AND NOT "$ENV{ZETA_INSTALL_PREFIX}" STREQUAL "")
-  list(PREPEND CMAKE_PREFIX_PATH "$ENV{ZETA_INSTALL_PREFIX}")
-endif()
-
 # spdlog 输出相对路径
 add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}= -ffile-prefix-map=${CMAKE_SOURCE_DIR}=)
 

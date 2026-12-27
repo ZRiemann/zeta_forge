@@ -17,6 +17,7 @@ Zeta Forge has three explicit roles:
 - [[file:architecture.org][Architecture]]
 - [[file:phase2_native_delivery.org][Phase 2 native dependency build and delivery design]]
 - [[file:phase3_build_modularity.org][Phase 3 build framework modularity proposal]]
+- [[file:phase4_profile_isolation.org][Phase 4 Release and Debug installation isolation]]
 - [[file:../project_progress.org][Project progress and agent handoff]]
 - [[file:third_party_usage.org][External Project Integration]]
 - [[file:rust_workspace.org][Rust Workspace Governance]]
@@ -58,7 +59,7 @@ This is required because some source repositories also contain nested submodules
 
 * Prepare Debian-Based Systems
 
-** Zeta Trader Release workspace
+** Zeta Trader workspace
 
 After restoring the system, place compatible =zeta_forge=, =zpp=, =zeta_vault=
 and =zeta_trader= checkouts next to each other. The Trader checkout must consume
@@ -71,19 +72,19 @@ python3 common/prepare_debian.py --project zeta_trader
 
 This prepares Debian build packages, including =libxdo-dev= for Owl's Linux
 desktop link, Node/npm if missing, Conan, Forge
-submodules, the project's Rust components and targets, and the Release native
+submodules, the project's Rust components and targets, and the selected native
 dependencies. It then fetches Owl's locked dependencies, runs Trader's
 =doctor=, and configures Trader's native targets in a fresh temporary CMake
 directory before reporting success. After success, run =./zbuild.py rebuild=
 from the Trader checkout.
 Preparing a fresh workspace builds prerequisite libraries and the managed
-Dioxus CLI. The entrypoint targets the default Release build. Keep the CTP
+Dioxus CLI. Release is the default. Add =--profile debug= to prepare Debug. Keep the CTP
 SDK files in the Trader checkout and restore configuration and data before
 starting its services.
 
-Rerun the same command to update an existing Forge-managed Release prefix.
+Rerun the same command to update an existing Forge-managed profile prefix.
 When the staged =deps= identity changes, preparation lists the affected
-published Release components, reuses matching stages, and builds the rest.
+components published for this profile, reuses matching stages, and builds the rest.
 Forge publishes the compatible set in one transaction before preparing the
 downstream checkouts.
 
@@ -187,7 +188,7 @@ the native NNG binding's disabled default features. The shared CLI owns the
 release/debug default.
 
 Cargo-installed tools such as Dioxus CLI are isolated under
-=${ZETA_INSTALL_PREFIX}/share/zeta_forge/rust-tools/<channel>/<tool>/<version>=. Project commands
+=~/.local/share/zeta_forge/rust-tools/<channel>/<tool>/<version>=. Project commands
 ignore executables with the same name on the global =PATH=. =doctor= checks the
 isolated tool without changing the environment. When a selected Rust delivery
 needs a missing or mismatched tool, =check=, =build=, =rebuild=, =test=, =dev=,
@@ -264,12 +265,12 @@ export ZETA_TASKFLOW_SRC_DIR=/path/to/taskflow
 export ZETA_RAPIDJSON_SRC_DIR=/path/to/rapidjson
 export ZETAX_ROOT=/path/to/zetax-workspace
 export ZETA_3RD_DIR=/path/to/zeta_forge/3rd
-export ZETA_INSTALL_PREFIX=/path/to/install/prefix
+export ZETA_INSTALL_ROOT=/path/to/install/root
 #+end_src
 
 If an override is not provided, third-party source paths default to the corresponding path under =3rd/=.
 
-By default, =ZETA_INSTALL_PREFIX= is set to =~/.local=.
+The default =ZETA_INSTALL_ROOT= is =~/.local/zetax=. Each profile selects its own Release or Debug subdirectory.
 
 * Workspace Target Entrypoints
 
@@ -288,7 +289,7 @@ Examples:
 =deps= is the single ZetaX Conan entrypoint for common C++ package configs
 consumed by external projects such as =zpp= and =zeta_trader=. The explicit =install deps= action publishes
 Conan-generated package files under
-=${ZETA_INSTALL_PREFIX}/lib/cmake/zeta_deps/<BUILD_TYPE>=. External projects
+=<root>/<BUILD_TYPE>/lib/cmake/zeta_deps=. External projects
 should consume that installed environment and should not run their own Conan
 dependency graph for shared packages such as =spdlog=, =fmt=, =GTest=, or =SQLite3=.
 
@@ -311,7 +312,7 @@ The shared Conan dependency versions, including =spdlog=, =fmt=, and =SQLite3=, 
 
 * Current Notes
 
-- gRPC uses the Forge Conan zlib and OpenSSL packages. Its source supplies the other core RPC dependencies, including Abseil, Protobuf, c-ares, RE2, upb, utf8_range, xxhash, and address_sorting.
+- gRPC uses Forge Conan packages for zlib, OpenSSL and Abseil. Forge packages the pinned gRPC Abseil source for ClickHouse and gRPC. Other bundled dependencies include Protobuf, c-ares, RE2, upb, utf8_range, xxhash, and address_sorting.
 - HPX examples and tests, including performance-test targets, are disabled by default; the =hpxdep= and =inspect= tools remain enabled and =hpx_stat_viewer.py= remains installable.
 - HPX fetches stdexec at commit =1d58877ad898fa3422658d47b28f67deb9c10e80= through =HPX_WITH_FETCH_STDEXEC=ON=, matching the managed =3rd/hpx= snapshot.
 - gRPC test/tooling ecosystem dependencies such as benchmark, bloaty, googletest, googleapis, xDS, Envoy API, protoc-gen-validate, and OpenTelemetry C++ are not installed as default Zeta Forge development dependencies.

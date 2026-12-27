@@ -43,7 +43,7 @@ git -C "$ZETAX_ROOT/zeta_forge/3rd/nng" describe --tags --exact-match
 #+end_src
 
 若设置了 =ZETA_NNG_SRC_DIR= 或 =ZETA_3RD_DIR=，先确认实际输入也是上述提交。
-安装目录沿用 =ZETA_INSTALL_PREFIX=，默认 =~/.local=；不修改运行配置或代理环境。
+Release 安装到 =<root>/Release= ，=ZETA_INSTALL_ROOT= 默认 =~/.local/zetax=；不修改运行配置或代理环境。
 
 * 相对 RC1 的变化：2026-10-22
 

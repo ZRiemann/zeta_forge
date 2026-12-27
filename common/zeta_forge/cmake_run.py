@@ -6,7 +6,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .native_transaction import STATE_PATH
+from .run_identity import BuildRecord
 from .run_spec import RunSpec
+from .state_io import digest_bytes, file_digest
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,7 @@ class CMakeRunTarget:
 
 def read_cmake_run(
     target: CMakeRunTarget, source_dir: Path, build_dir: Path, configuration: str,
+    prefix: Path, *, require_built: bool = False,
 ) -> RunSpec:
     if configuration not in {"Debug", "Release"}:
         raise ValueError("unsupported CMake run configuration")
@@ -52,8 +56,10 @@ def read_cmake_run(
     token = read_field(token_path)
     if not re.fullmatch(r"[0-9a-f]{32}", token) or field("configuration-token") != token:
         raise ValueError("stale CMake run metadata; reconfigure this build tree")
-    if field("schema") != "1":
-        raise ValueError("unsupported CMake run metadata schema")
+    if field("schema") != "3":
+        raise ValueError("unsupported CMake run metadata schema. Rebuild with the current Forge helpers")
+    if Path(field("prefix")) != prefix:
+        raise ValueError(f"CMake install prefix changed to {prefix}. Rebuild this profile before running")
     if (field("target") != target.native_target or field("configuration") != configuration
             or Path(field("source")).resolve() != source_dir
             or Path(field("build")).resolve() != build_dir):
@@ -65,6 +71,14 @@ def read_cmake_run(
     directory = Path(field("cwd"))
     if not executable.is_absolute() or not directory.is_absolute():
         raise ValueError("CMake run paths must be absolute")
+    imported = field("imported")
+    if imported not in {"0", "1"}:
+        raise ValueError("invalid CMake run target kind")
+    if require_built and imported == "0":
+        index = prefix / STATE_PATH / "owners.json"
+        publication = file_digest(index) if index.is_file() else "absent"
+        inputs = "\n".join((str(prefix), configuration, target.native_target, str(executable), publication))
+        BuildRecord(metadata / "built.json", executable, digest_bytes(inputs.encode())).verify()
     arguments = tuple(field(f"arg-{i}") for i in range(int(count)))
     if read_field(token_path) != token:
         raise ValueError("CMake configuration changed while resolving run metadata; retry")

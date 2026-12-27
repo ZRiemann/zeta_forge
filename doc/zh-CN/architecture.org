@@ -52,7 +52,7 @@ Forge 测试只验证自身入口和公共工具库契约；外部项目在各�
 路径语义固定为：
 
 - =ZETAX_ROOT=：ZetaX 顶层工作区根目录，例如 =~/git=。
-- =ZETA_INSTALL_PREFIX=：构建安装前缀，默认 =~/.local=。
+- =ZETA_INSTALL_ROOT= 指定安装根目录，默认 =~/.local/zetax=。
 - =ZETA_3RD_DIR=：第三方源码根目录，默认 =$ZETAX_ROOT/zeta_forge/3rd=。
 
 项目入口定位工具库的顺序为：
@@ -77,11 +77,26 @@ Forge 测试只验证自身入口和公共工具库契约；外部项目在各�
 默认顺序为 =deps grpc hpx folly nng=。gRPC、HPX 和 Folly 使用同一 profile
 的 =deps= 提供的 Conan zlib 和 OpenSSL。
 
+** 数据库与 RPC 客户端共用一份 Abseil 源码
+
+Forge 从所选 gRPC 仓库的 =third_party/abseil-cpp= gitlink 读取固定修订，
+核对 LTS 版本，并从该提交导出源码。修订和配方补丁均计入 =deps= 输入指纹。
+ConanCenter 的固定配方只提供打包与组件元数据逻辑。Forge 将源码导出为
+=abseil/20260526.0@zetax/forge= ，以配方修订固定依赖图。
+clickhouse-cpp 2.6.1 的原配方上限为 20260107.1，Forge 强制它使用这个本地包。
+验收 host 图时检查唯一的 Abseil 包及 ClickHouse 指向该包的依赖边。
+
+构建顺序仍为先 =deps= 后 =grpc= 。单独构建 =deps= 需要存在 gRPC 子模块源码，
+不依赖编译好的 gRPC。gRPC 使用 =package= 模式。Protobuf、utf8_range 和 gRPC
+都从同一配置的 deps 元数据加载 Abseil。头文件和静态库保留在该配置的 Conan 包中。
+在 P 下再发布一套头文件会遮住 ClickHouse 公开接口使用的 =absl::int128= 。
+[[file:../../tests/manual/native_delivery/abseil/main.cpp][离线 ABI 探针]]分别验证 ClickHouse 单独链接和与 gRPC 联合链接。
+
 * 公共库模块
 
 =common/zeta_forge= 是工具链框架的核心：
 
-- =config.py=：发现 forge 根目录、注入环境变量、解析源码目录和安装前缀。
+- =config.py=：发现 forge 根目录、注入环境变量、解析源码目录、安装根目录和宿主工具位置。
 - =process.py=：统一命令执行、日志输出和错误处理。
 - =cmake_builder.py=：封装 Conan/CMake/Ninja 构建流程、stamp 判断、rebuild 和 install。
 - =build_cli.py=：参数解析、选择、输出与退出码。共享类型和执行顺序由
@@ -154,3 +169,110 @@ Conan 锁文件与包身份保存在目标清理范围之外。原生构建记�
 或 Dioxus 交付类型。
 
 已交付阶段、集成证据和待验收项见[[file:../project_progress.org][统一进度台账]]。
+
+* Phase 4 原生安装契约
+:PROPERTIES:
+:CUSTOM_ID: profile-installation
+:END:
+
+Forge 与消费者按[[file:phase4_profile_isolation.org][已批准方案]]一次切换。命令见[[file:build.org][构建契约]]，验收证据见[[file:../project_progress.org::#phase-4][进度台账]]。
+
+** 一个根目录，两个安装前缀
+
+命令行沿用 =--profile release|debug= ，默认 =release= 。
+仅用 =ZETA_INSTALL_ROOT= 指定安装根目录，默认值为 =~/.local/zetax= 。
+如指定 =/opt/zetax= ，两个安装前缀一起变更。展开 =~= 后要求非空绝对路径。
+原生请求拒绝继承的 =ZETA_INSTALL_PREFIX= 和 =ZETA_DEPS_CMAKE_DIR= 。
+写入前拒绝任一配置目录自身为符号链接。
+根目录本身不参与包搜索。
+
+| 请求 | 原生安装前缀 P | Cargo | Android | Zig |
+|------+---------------+-------+---------+-----|
+| release | <root>/Release | release | Release | ReleaseFast |
+| debug   | <root>/Debug   | dev     | Debug   | Debug |
+
+每个 P 下包含 =bin/= 、 =include/= 、 =lib/= 、 =lib/cmake/zeta_deps/= 、
+=lib/pkgconfig/= 和 =share/zeta_forge/native/= 。目录层级中只出现一次配置名。
+Conan 的 CMake 文件保留各自的原生配置名，OpenSSL 清单与这些文件同目录。
+库名、C ABI、SONAME 策略和 CMake 目标名保持不变。
+两个前缀都可以包含 =lib/libzpp.a= 并导出 =zpp::zpp= 。
+
+** 解析时机与模块职责
+
+| 归属 | 职责 |
+|------+------|
+| =config.py= | 发现工作区，在请求之外读取安装根目录和宿主工具位置。 |
+| =build_contract.py= | 由 =Request= 持有已校验的 profile 及其原生名称。 |
+| =install_layout.py= | 根据根目录和 =Request.cmake_profile= 计算不可变的 =InstallLayout= ，提供 P 以及暂存和发布共用的相对路径。 |
+| =builder/native_engine.py= 和 =native_plan.py= | 向构建器传入暂存目标，向发布计划传入已解析的发布目标。 |
+| =native_publish.py= 和 =native_transaction.py= | 核验产物与依赖身份，在选定前缀内加锁、恢复事务并提交 Forge 归属记录。 |
+| CMake 和 Rust 适配器 | 在描述、检查、准备、构建和启动时传递同一布局。项目保留包和目标选择权。 |
+
+CLI 解析请求后再计算布局，宿主准备入口构造的请求也走同一规则。
+同次调用的各引擎共享不可变输入。路径模块不导入适配器、不读环境、不创建目录。
+显式传递目的地，去掉 =RepoConfig.install_prefix= 在暂存与发布之间的语义切换、
+环境变量回填和各仓库重复拼接路径的逻辑。复用现有计划和原生依赖图。
+无需切换 shell 环境、维护第二套依赖注册表或全局活动配置。
+
+以默认根目录下的 Debug 请求为例。
+
+#+begin_example
+Forge 暂存     <forge>/build/staging/debug/deps/lib/cmake/zeta_deps/
+发布前缀 P     ~/.local/zetax/Debug/
+CMake 配置     ~/.local/zetax/Debug/lib/cmake/zeta_deps/
+Rust OpenSSL   ~/.local/zetax/Debug/lib/cmake/zeta_deps/openssl-native.json
+Vault 客户端   ~/.local/zetax/Debug/lib/libzeta_vault.so
+#+end_example
+
+Forge 的 =build= 生成 =build/staging/<profile>/<target>/= ，暂存阶段的消费者
+从同配置的暂存目录读取先决依赖。Forge 的 =install= 只把已选择并通过核验的暂存
+发布到 P。可重定位的暂存无需因根目录变化而失效。两个前缀各自拥有写锁、事务日志
+和 =owners.json= 。zpp 和 Vault 继续通过 CMake 选择组件安装到 P，各自维护导出，
+不写入 Forge 归属索引。需要两类锁时，先获取暂存锁再获取前缀锁。首次读取依赖前
+持前缀锁恢复，依赖校验、配置、构建和安装全程持锁。前缀锁仅保护 P，跨根目录的
+任务仍可能共用同一仓库的构建树。
+
+组件通过 =DESTDIR= 一次生成临时安装树，写入前检查全部目的路径。拒绝目录软链接、
+越界链接、保留状态路径和与 Forge 归属冲突的文件。保留共享目录权限和库版本链接。
+更换导出时，仅清理能确认属于旧导出目标的过期配置片段。组件安装失败后需要修复并
+重新验证消费者。事务恢复仅覆盖 Forge 发布。
+
+发布器持锁先恢复，再校验暂存、依赖、实际安装文件和完整归属记录。按重定位后
+的内容、链接目标及权限计算差异，共享归属须一致。全部相同时保留原事务 ID，仅归属或收据变化时仍提交新索引。
+变化文件直接写入私有工作目录的 =new/= ，旧文件独立备份到 =old/= 。
+复制前用标记绑定草稿目录名与配置，恢复时保留无法确认的目录。
+持久化文件、目录、候选索引和日志后，将工作目录改名为 =pending= 并同步状态目录。
+
+应用时逐项核对身份，去重后由深至浅同步发生变化的源目录、目标目录及新增目录
+的父目录。随后原子替换 =owners.json= ，同步提交涉及的目录，再退役日志。
+提交同步失败时保留日志。版本 2 日志绑定新旧索引的完整摘要，首次安装时的空状态
+有独立身份。确认新索引后，核验新文件并重新同步提交目录。只有旧索引和候选索引
+均匹配才允许回滚。旧版日志或身份不明时保留日志和备份并报错。只读操作发现未决
+事务时拒绝消费，不会阻塞并发写入。
+
+** 配置约束的生效位置
+
+- 工作区消费者由 CMake 适配器从布局生成 =CMAKE_BUILD_TYPE= 、
+  =CMAKE_INSTALL_PREFIX=P= 和 =CMAKE_PREFIX_PATH=<deps-dir>;<P>= 。
+  共享辅助模块从 P 推导受管包目录。移除独立的 =ZETA_DEPS_CMAKE_DIR= 输入和
+  =common.cmake= 通过环境变量前插路径的逻辑。Forge 暂存构建器单独接收
+  明确的暂存目的地和先决依赖路径。
+- 对受管 CMake 构建，通过 Forge 共享辅助模块约束直接和传递依赖的包查找范围。
+  即便已有缓存 =<Package>_DIR= 或同名目标，也要核对实际配置文件和导入二进制的配置。
+  每次查找时核对目标来源，按所选配置的配方目录校验 Conan 库实际位置，涵盖 HPX
+  自带的依赖清单。安装导出相对自身恢复前缀。直接调用 CMake 时显式指定构建类型和匹配的前缀。
+  只调整搜索顺序仍可能选中系统、包注册表或其他安装中的同名包。
+- Conan 二进制可以位于 P 之外，须按当前 host 依赖图和收据验证来源。
+  纯头文件源码可共享。系统库、宿主工具和明确声明单配置的 SDK（如 CTP）沿用
+  各自的发现规则。缺少受管二进制时不能自动视为例外。
+- Rust 原生依赖用 P 设置 =NNG_DIR= ，用所选清单设置 =OPENSSL_DIR= ，拒绝冲突覆盖。
+  即使复用 Cargo 缓存，根目录或原生包变更后也须重新链接。
+  Rust 工具保留在 =~/.local/share/zeta_forge/rust-tools/= 。
+  工具链、下载及包缓存共享。保留各适配器的构建路径、锁文件、目标三元组及清理边界。
+- =run= 在启动前核对可执行文件摘要和目标身份。CMake 在链接成功后按目标记录
+  安装前缀和归属索引摘要。Cargo 的本地程序和示例共用原生依赖指纹来触发重新编译
+  和核对目标构建记录。没有原生依赖的 Rust 工程无需此记录。
+- Linux 启动时使用选定的构建产物和匹配的动态库。对相邻目录提供库的已安装程序，
+  优先使用 =$ORIGIN/../lib= 。受管环境修改限于子进程。继承的加载路径不得静默
+  替换成另一配置的库，验收时由消费程序核对实际加载路径。
+  不向 =~/.local/bin= 自动安装链接。构建配置不改变服务、凭据和数据的管理方式。

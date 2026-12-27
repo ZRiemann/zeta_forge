@@ -9,7 +9,7 @@ from dataclasses import asdict
 from functools import cached_property
 from pathlib import Path
 
-from . import conan_boost, conan_libpq, conan_policy, conan_state
+from . import conan_abseil, conan_boost, conan_libpq, conan_policy, conan_state
 from .build_log import log
 from .cmake_builder import CMakeProjectBuilder, CommonBuildArgs
 from .conan_inputs import (
@@ -57,8 +57,9 @@ def profile_flags(
 def materialize_recipe(
     target: str, config: RepoConfig, boost_reference: str, directory: Path,
     *, libpq_reference: str = f"libpq/{conan_policy.MANAGED_LIBPQ_VERSION}",
+    abseil_reference: str = conan_policy.ABSEIL_REFERENCE,
 ) -> Path:
-    policy = conan_policy.resolve_policy(target, config.env, boost_reference, libpq_reference)
+    policy = conan_policy.resolve_policy(target, config.env, boost_reference, libpq_reference, abseil_reference)
     recipe = directory / "conanfile.py"
     shutil.copyfile(config.builder_dir / "conanfile.py", recipe)
     (directory / POLICY_SNAPSHOT).write_text(
@@ -126,7 +127,8 @@ class ConanSession:
             Path(__file__).with_name("state_io.py"),
         ]
         if self.target == "deps":
-            files.append(Path(conan_libpq.__file__))
+            files.extend((Path(conan_libpq.__file__), Path(conan_abseil.__file__),
+                          self.config.builder_dir / conan_abseil.RECIPE_PATCH))
         managed_boost = {}
         if boost == conan_policy.MANAGED_BOOST_VERSION:
             patch_dir = self.config.builder_dir / "boost"
@@ -150,6 +152,7 @@ class ConanSession:
             "profile": self.args.build_type,
             "policy": asdict(policy),
             "managed_boost": managed_boost,
+            "abseil_gitlink": conan_abseil.source_revision(self.config) if self.target == "deps" else None,
             "profiles": sanitized,
             "profile_files": profile_inputs(Path(self.probe("config", "home")), env),
             "recipe_files": {
@@ -217,9 +220,13 @@ class ConanSession:
         with tempfile.TemporaryDirectory(dir=self.generators.parent, prefix=".forge-conan-") as directory:
             work = Path(directory)
             reference = conan_boost.prepare_boost_recipe(self.config)
+            abseil = None
             if self.target == "deps":
                 libpq = conan_libpq.prepare_libpq_recipe(self.config, work / "libpq")
-                recipe = materialize_recipe(self.target, self.config, reference, work, libpq_reference=libpq)
+                abseil = conan_abseil.prepare_abseil_recipe(self.config, work / "abseil", self.inputs["abseil_gitlink"])
+                recipe = materialize_recipe(
+                    self.target, self.config, reference, work, libpq_reference=libpq, abseil_reference=abseil,
+                )
             else:
                 recipe = materialize_recipe(self.target, self.config, reference, work)
             if previous is not None and not self.args.refresh_conan_lock:
@@ -235,10 +242,11 @@ class ConanSession:
                     "--lockfile=", f"--lockfile-out={lock}",
                 )
                 conan_state.validate_lock(lock)
-            self.install_locked(recipe, lock, work, previous)
+            self.install_locked(recipe, lock, work, previous, abseil)
 
     def install_locked(
-        self, recipe: Path, lock: Path, work: Path, previous: tuple[str, Path, dict] | None
+        self, recipe: Path, lock: Path, work: Path, previous: tuple[str, Path, dict] | None,
+        abseil: str | None,
     ) -> None:
         backup = work / "old-generators"
         if self.generators.exists():
@@ -250,6 +258,8 @@ class ConanSession:
                 *self.flags, f"--lockfile={lock}", "--format=json", f"--out-file={graph_path}",
             )
             graph = conan_state.graph_summary(graph_path)
+            if abseil is not None:
+                conan_abseil.verify_resolution(graph, self.args.build_type, abseil)
             inventory = conan_state.generator_inventory(self.generators)
             if not inventory:
                 raise RuntimeError(f"Conan did not produce a complete generator inventory: {self.generators}")
@@ -319,11 +329,11 @@ class ForgeConanProjectBuilder(CMakeProjectBuilder):
 
     def prepare_dependencies(self) -> None:
         super().prepare_dependencies()
-        stage = self.repo_config.env.get("ZETA_DEPS_STAGE")
+        stage = self.args.deps_stage
         if stage is None:
             return
         profile = self.args.build_type.lower()
-        deps = require_receipt(Path(stage), "deps", profile)
+        deps = require_receipt(stage, "deps", profile)
         generation = conan_state.active_generation(self.conan_session.state_dir)
         if generation is None:
             raise RuntimeError(f"No active Conan resolution for {self.native_conan_target} ({profile})")

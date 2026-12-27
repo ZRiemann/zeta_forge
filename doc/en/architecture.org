@@ -59,7 +59,7 @@ of a =cmake_util= submodule. It injects project-specific build logic through
 The public path meanings are:
 
 - =ZETAX_ROOT=: top-level ZetaX workspace directory, for example =~/git=.
-- =ZETA_INSTALL_PREFIX=: dependency installation prefix, defaulting to =~/.local=.
+- =ZETA_INSTALL_ROOT= selects the installation root, defaulting to =~/.local/zetax=.
 - =ZETA_3RD_DIR=: third-party source root, defaulting to =$ZETAX_ROOT/zeta_forge/3rd=.
 
 A project entrypoint locates the shared library in this order:
@@ -86,11 +86,30 @@ A typical build proceeds as follows:
 The default order is =deps grpc hpx folly nng=. gRPC, HPX, and Folly use
 the shared Conan zlib and OpenSSL packages from the profile's =deps= stage.
 
+** One Abseil source for the database and RPC clients
+
+The source authority is the =third_party/abseil-cpp= gitlink in the selected
+gRPC checkout. Forge archives the recorded commit and checks its LTS version.
+The gitlink and the local recipe patch participate in the =deps= fingerprint.
+The pinned ConanCenter recipe supplies component metadata logic only.
+Forge exports the sources as =abseil/20260526.0@zetax/forge= and pins the
+export revision in the dependency graph. The resolver forces this dependency
+for clickhouse-cpp 2.6.1, whose published version range ends at 20260107.1.
+The host graph must contain one matching package and a ClickHouse edge to it.
+
+The build order remains =deps= before =grpc=. The source checkout is needed
+even for =deps= alone. No gRPC binary is needed to create the Conan package.
+gRPC uses the package provider. Protobuf, utf8_range and gRPC resolve Abseil
+from the matching deps metadata. Abseil headers and archives stay in the
+profile's Conan package. Publishing a second copy into P would shadow the
+ClickHouse public headers' dependency on =absl::int128=. The standalone
+[[file:../../tests/manual/native_delivery/abseil/main.cpp][ABI probe]] exercises that type with and without the RPC client.
+
 * Shared Library Modules
 
 =common/zeta_forge= is the core framework:
 
-- =config.py=: Forge root discovery, environment injection, source paths and installation prefix.
+- =config.py=: Forge root discovery, environment injection, source paths, installation root and host tools.
 - =process.py=: shared process execution, logging and error handling.
 - =cmake_builder.py=: Conan/CMake/Ninja lifecycle, stamp checks, rebuild and install.
 - =build_cli.py=: argument parsing, selection, output and exit codes. Shared values
@@ -185,3 +204,141 @@ platforms, Cargo features or Dioxus delivery kind in the target declaration.
 
 The [[file:../project_progress.org][progress ledger]] records delivered stages,
 integration evidence and remaining acceptance.
+
+* Native installation contract for Phase 4
+:PROPERTIES:
+:CUSTOM_ID: profile-installation
+:END:
+
+The [[file:phase4_profile_isolation.org][approved plan]] coordinates Forge and its consumers. See the
+[[file:../../BUILD.org][build contract]] for commands and [[file:../project_progress.org::#phase-4][progress]] for verification coverage.
+
+** One root, two prefixes
+
+The public selector stays =--profile release|debug= with =release= as the
+default. The only location input is =ZETA_INSTALL_ROOT=, default
+=~/.local/zetax=. A custom root such as =/opt/zetax= moves both installations.
+Expand =~= once, then require an absolute, nonempty root. For native requests
+reject inherited =ZETA_INSTALL_PREFIX= or =ZETA_DEPS_CMAKE_DIR= and refuse symlinks at either
+profile directory before writing. The root itself is never a package search path.
+
+| Request | Native prefix P | Cargo | Android | Zig |
+|---------+-----------------+-------+---------+-----|
+| release | <root>/Release  | release | Release | ReleaseFast |
+| debug   | <root>/Debug    | dev     | Debug   | Debug |
+
+Each P contains =bin/=, =include/=, =lib/=, =lib/cmake/zeta_deps/=,
+=lib/pkgconfig/= and =share/zeta_forge/native/=. The profile occurs once
+in the directory hierarchy. The Conan CMake files retain their native
+configuration names. The OpenSSL manifest sits beside those files.
+Library names, C ABI, SONAME policy and CMake target names stay unchanged.
+Both prefixes can contain =lib/libzpp.a= and export =zpp::zpp=.
+
+** Resolution and ownership
+
+| Owner | Responsibility |
+|-------+----------------|
+| =config.py= | Discover the checkout, capture the install root and host tools independently of the request. |
+| =build_contract.py= | Keep the validated profile and native spelling on =Request=. |
+| =install_layout.py= | Pure immutable =InstallLayout= derived from the root and =Request.cmake_profile=. Provide P and relative paths usable under either P or a stage. |
+| =builder/native_engine.py= and =native_plan.py= | Supply staging destinations to builders and the resolved publication destination to the plan. |
+| =native_publish.py= and =native_transaction.py= | Validate artifact and dependency identities, lock and recover the selected prefix, and commit Forge ownership. |
+| CMake and Rust adapters | Pass the same layout through description, checks, preparation, build and launch. Keep package and target selection in the owning project. |
+
+Resolve the layout after CLI parsing, including requests created by host
+preparation. Each invocation uses the same immutable inputs across engines.
+The path module imports no adapters, reads no environment and creates no
+directories. Pass the destination explicitly. Remove the mutable meaning of
+=RepoConfig.install_prefix=, environment reinjection and project-local path
+formulas. Reuse existing plans and native graphs. No profile switch in the
+shell, second dependency registry or global active configuration is needed.
+
+For example, a Debug request with the default root yields these paths.
+
+#+begin_example
+Forge stage    <forge>/build/staging/debug/deps/lib/cmake/zeta_deps/
+Published P    ~/.local/zetax/Debug/
+CMake configs  ~/.local/zetax/Debug/lib/cmake/zeta_deps/
+Rust OpenSSL   ~/.local/zetax/Debug/lib/cmake/zeta_deps/openssl-native.json
+Vault client   ~/.local/zetax/Debug/lib/libzeta_vault.so
+#+end_example
+
+Forge =build= materializes =build/staging/<profile>/<target>/=. A staged
+consumer reads its same-profile prerequisites there. Forge =install= publishes
+only selected validated stages into P. A change of root alone does not
+invalidate a relocatable stage. Each prefix has its own writer lock, journal
+and =owners.json=. zpp and Vault retain selected-component CMake installation
+into P with their own exports. They do not appear in Forge's ownership index.
+Acquire stage locks before the prefix lock when both are needed. Under the
+prefix lock recover before the first dependency read, then retain the lock
+through configuration, build and installation. The lock protects only P.
+Different roots may still share a repository build tree.
+
+Stage component installs once with =DESTDIR=. Check the entire destination
+tree before replacing files. Reject directory symlinks, escaping links,
+reserved state paths and collisions with Forge owners. Preserve shared
+directory modes and versioned library links. When replacing an export,
+remove only generated fragments attributable to the old target set.
+A failed component install requires repair and a fresh consumer check.
+Transaction recovery covers Forge publications only.
+
+Under the writer lock, recover first and validate stages, dependencies,
+installed files and complete owner records. Compare relocated content,
+link targets and modes. Shared owners must agree on all three.
+An identical install preserves the transaction ID. Receipt-only or owner-only
+changes still commit an index. Write changes directly into the private
+draft's =new/= tree and keep independent backups in =old/=. Persist the
+tree, candidate index and journal before renaming the draft to =pending=
+and syncing the state directory. A marker binds each draft to its directory
+and profile before copying. Locked recovery keeps unknown drafts intact.
+
+Recheck each entry on application. Sync affected source and destination
+directories and parents of new directories once, deepest first. Atomically
+replace =owners.json=, sync both commit directories, then retire the journal.
+If commit sync fails, retain the journal. Journal schema 2 binds the complete
+old and new index digests, including the distinct initial empty state. A
+matching new index requires checking applied entries and syncing the commit
+directories again. Roll back only with verified old and candidate indexes.
+Keep the journal and backups on mismatch or legacy format. Read-only consumers
+reject a visible pending transaction. They do not lock out concurrent writers.
+
+** Where configuration is enforced
+
+- For workspace consumers the CMake adapter sets =CMAKE_BUILD_TYPE=,
+  =CMAKE_INSTALL_PREFIX=P= and =CMAKE_PREFIX_PATH=<deps-dir>;<P>= from
+  the layout. The shared helper derives the managed package directories
+  from P. Remove the independent =ZETA_DEPS_CMAKE_DIR= input and the
+  environment prepend in =common.cmake=. Forge stage builders receive
+  their own explicit stage destinations and prerequisite paths.
+- In managed CMake builds, a shared Forge helper constrains both direct and
+  transitive package lookup to the selected package directories. Check the
+  resolved config and imported binary configuration even for a cached
+  =<Package>_DIR= or an existing target. Track imports across repeated lookups
+  and check Conan library locations against the selected recipe folders,
+  including HPX's private dependencies. Installed exports recover their
+  prefix relative to themselves. Direct CMake users supply an explicit
+  build type and matching prefix. An unqualified package search can still
+  reach the system, a package registry or another installation.
+- Conan binary paths may be outside P. Validate them against the selected
+  host graph and receipt. Header-only sources may be shared. System libraries,
+  host tools and explicitly declared single-configuration SDKs such as CTP
+  retain their own discovery rules. Never infer an exception from a missing
+  managed binary.
+- Rust native dependencies use P for =NNG_DIR= and the selected manifest
+  for =OPENSSL_DIR=. Reject conflicting overrides. Ensure a root or native
+  package change triggers relinking, even with a warm Cargo cache.
+  Rust tools stay under =~/.local/share/zeta_forge/rust-tools/=.
+  Share toolchains, downloads and package caches. Preserve adapter-specific
+  build paths, lockfiles, target triples and existing cleanup boundaries.
+- =run= verifies the executable digest and target identity before launching.
+  CMake writes a per-target record after linking and tracks the prefix and
+  published ownership index. Cargo uses the same native fingerprint for
+  compiler invalidation and the successful build record of each local
+  executable or example. Projects without native inputs need no Cargo record.
+- For Linux launches use the selected build output and its matching shared
+  libraries. Prefer =$ORIGIN/../lib= for installed executables with sibling
+  libraries. Keep managed environment changes local to the child process.
+  An inherited loader path must not silently substitute another profile.
+  Check actual loaded paths in a consumer probe. No automatic links are
+  installed in =~/.local/bin=. Services, credentials and data stay separate
+  from the choice of build profile.

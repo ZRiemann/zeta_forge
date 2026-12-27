@@ -21,6 +21,7 @@ FORGE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(FORGE / "common"))
 
 from zeta_forge.build_cli import Request, cli
+from zeta_forge.install_layout import InstallLayout
 
 CONSUMERS = ("zpp", "zgent", "zeta_agent", "zeta_vault")
 SOURCES = {name: FORGE.parent / name / "builder" / f"{name}.py" for name in CONSUMERS}
@@ -33,7 +34,7 @@ ZPP_EXAMPLES = (
     "zpp_taskflow",
 )
 RUNNABLE = {
-    "zpp": ZPP_EXAMPLES,
+    "zpp": (*ZPP_EXAMPLES, "uni_svr"),
     "zgent": ("zgent",),
     "zeta_agent": ("zeta_agent_cli",),
     "zeta_vault": ("zeta_vault_server", "zeta_vault_ctl", "zeta_vault_c_example"),
@@ -63,7 +64,7 @@ class CMakeConsumerTests(unittest.TestCase):
             environment = {**os.environ, "ZETAX_ROOT": str(self.workspace),
                            "RUN_FIXTURE": "preserved"}
             config = SimpleNamespace(
-                env=environment, forge_root=FORGE, install_prefix=self.workspace / "install",
+                env=environment, forge_root=FORGE, layout=lambda kind: InstallLayout(self.workspace / "install", kind),
                 cxx_standard="20", source_dir=lambda key, source=root: source,
             )
             with mock.patch.object(module, "load_repo_config", return_value=config):
@@ -142,7 +143,7 @@ class CMakeConsumerTests(unittest.TestCase):
         (runtime / "CMakeLists.txt").write_text("".join(declarations), encoding="utf-8")
         subprocess.run(
             ["cmake", "-S", str(root), "-B", str(root / "build" / profile.title()),
-             f"-DCMAKE_BUILD_TYPE={profile.title()}", f"-DPYTHON={sys.executable}"],
+             f"-DCMAKE_BUILD_TYPE={profile.title()}", f"-DCMAKE_INSTALL_PREFIX={self.workspace}/install/{profile.title()}", f"-DPYTHON={sys.executable}"],
             check=True, capture_output=True, text=True, timeout=30,
         )
 

@@ -13,18 +13,20 @@ from .build_invocation import invocation_snapshot
 from .build_ops import remove_generated, validate_generated_path
 from .config import RepoConfig
 from .process import require_command, run_command, run_program
+from .run_identity import BuildRecord
 from .run_spec import RunSpec, launch_run
-from .rust_environment import native_environment
+from .rust_environment import resolve_environment
 from .rust_governance import (
     locked_dependency_report,
     validate_rust_project,
     workspace_dependencies,
 )
 from .rust_patches import validate_patch_inputs
-from .rust_project import load_rust_project
+from .rust_project import PROJECT_CONFIG_NAME, load_rust_project
 from .rust_variants import RustTarget as RustTarget
 from .rust_variants import cargo_build_flags, dioxus_command
 from .rust_workspace import RustWorkspaceManager
+from .state_io import digest_json
 
 RUST_ACTIONS = ("doctor", "check", "build", "rebuild", "test", "run", "dev", "clean", "fetch")
 PREPARE_CARGO_TOOLS_ACTIONS = {"check", "build", "rebuild", "test", "dev", "fetch"}
@@ -121,7 +123,7 @@ class RustEngine:
     ) -> RunSpec:
         artifact = self.artifact(request, name)
         target = self.targets[name]
-        environment = self.environment(request, manager or self.manager())
+        environment = self._run_environment(request, manager or self.manager(), name)
         if self.application_environment:
             environment.update(self.application_environment(request, name))
         if target.kind == "fullstack":
@@ -190,8 +192,12 @@ class RustEngine:
                 for name in names if self.targets[name].example is not None
             },
         }
+        if (self.root / PROJECT_CONFIG_NAME).is_file():
+            project = self.invocation_manager().project
+            if project.native_dependencies:
+                result["dependency_prefix"] = str(self.config.layout(request.cmake_profile).prefix)
         if request.action == "metadata":
-            project = self.manager().project
+            project = self.invocation_manager().project
             validate_rust_project(project)
             result.update(
                 manifest=str(project.manifest),
@@ -221,12 +227,41 @@ class RustEngine:
         return result
 
     def environment(self, request: Request, manager: RustWorkspaceManager) -> dict[str, str]:
-        environment = native_environment(manager.project, manager.repo_config)
+        environment, _ = self._resolved_environment(request, manager)
+        return environment
+
+    def _resolved_environment(
+        self, request: Request, manager: RustWorkspaceManager,
+    ) -> tuple[dict[str, str], str | None]:
+        environment, fingerprint = resolve_environment(
+            manager.project, manager.repo_config, build_type=request.cmake_profile,
+        )
         environment.update(
             CARGO_TARGET_DIR=str(self.target_dir),
             CARGO_BUILD_JOBS=str(request.jobs),
             RUSTUP_TOOLCHAIN=str(manager.project.toolchain_spec["channel"]),
         )
+        return environment, fingerprint
+
+    def _build_identity(self, request: Request, name: str, fingerprint: str) -> BuildRecord:
+        target = self.targets[name]
+        artifact = self.artifact(request, name)
+        inputs = digest_json([
+            fingerprint, request.profile, name, target.package, target.example, target.features,
+            self.platform(request, target), str(artifact),
+        ])
+        return BuildRecord(artifact.with_name(f".{artifact.name}.zeta-build.json"), artifact, inputs)
+
+    def _run_environment(
+        self, request: Request, manager: RustWorkspaceManager, name: str,
+    ) -> dict[str, str]:
+        target = self.targets[name]
+        if (not manager.project.native_dependencies or target.kind == "fullstack"
+                or self.platform(request, target) not in {None, "desktop"}):
+            return self.environment(request, manager)
+        environment, fingerprint = self._resolved_environment(request, manager)
+        if fingerprint:
+            self._build_identity(request, name, fingerprint).verify()
         return environment
 
     def preflight(self, request: Request, names: tuple[str, ...]) -> None:
@@ -253,11 +288,14 @@ class RustEngine:
             artifact = self.artifact(request, names[0])
             if not artifact.exists():
                 raise RuntimeError(f"built artifact is missing: {artifact}")
+            if manager.project.native_dependencies:
+                self._run_environment(request, manager, names[0])
             if self.application_environment:
                 self.application_environment(request, names[0])
         else:
             doctor_options = {"pending_source": True} if request.action in PREPARE_SOURCE_ACTIONS else {}
             manager.doctor(
+                build_type=request.cmake_profile,
                 capabilities=capabilities,
                 check_cargo_tools=request.action not in PREPARE_CARGO_TOOLS_ACTIONS,
                 **doctor_options,
@@ -299,12 +337,20 @@ class RustEngine:
                 cargo_tools.add(str(manager.project.catalog.capabilities[capability]["cargo-tool"]))
         return tuple(sorted(cargo_tools))
 
-    def cargo(self, manager: RustWorkspaceManager, request: Request, *args: str) -> None:
-        run_command(
-            manager.cargo_command(*args),
-            cwd=manager.project.workspace_dir,
-            env=self.environment(request, manager),
-        )
+    def cargo(
+        self, manager: RustWorkspaceManager, request: Request, *args: str, build_name: str | None = None,
+    ) -> None:
+        identity = None
+        if build_name and manager.project.native_dependencies:
+            environment, fingerprint = self._resolved_environment(request, manager)
+            if fingerprint:
+                identity = self._build_identity(request, build_name, fingerprint)
+                identity.path.unlink(missing_ok=True)
+        else:
+            environment = self.environment(request, manager)
+        run_command(manager.cargo_command(*args), cwd=manager.project.workspace_dir, env=environment)
+        if identity:
+            identity.record_success()
 
     def dx(
         self, manager: RustWorkspaceManager, request: Request, target: RustTarget, action: str
@@ -364,6 +410,7 @@ class RustEngine:
                     "-p",
                     target.package,
                     *cargo_build_flags(target, platform),
+                    build_name=name,
                 )
 
     def validate_code(

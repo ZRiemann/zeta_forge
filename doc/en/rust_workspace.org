@@ -83,7 +83,7 @@ Forge passes =--debug-symbols false= to Dioxus release builds; other targets and
 debug profiles keep the Dioxus default.
 
 Cargo tools are isolated by toolchain, name and version under
-=${ZETA_INSTALL_PREFIX}/share/zeta_forge/rust-tools/<channel>/<tool>/<version>/bin=;
+=~/.local/share/zeta_forge/rust-tools/<channel>/<tool>/<version>/bin=;
 there is no global =PATH= fallback. =doctor= is read-only and reports a missing
 tool's path. If a selected Rust deliverable needs a missing or mismatched tool,
 =check=, =build=, =rebuild=, =test=, =dev= and =fetch= install the approved version

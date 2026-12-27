@@ -1,4 +1,4 @@
-"""Prepare the dependencies of Trader's default Release build on Debian."""
+"""Prepare the dependencies of Trader's selected profile on Debian."""
 
 from __future__ import annotations
 
@@ -8,14 +8,16 @@ import tempfile
 import time
 from collections.abc import Callable
 
+from .build_contract import Request
 from .build_log import log
 from .debian_prep import DebianPreparer
 from .host_toolchains import ensure_rust_toolchain
 from .process import run_command
 
 
-def prepare_trader(preparer: DebianPreparer, *, prepare_native: Callable[[], None]) -> None:
+def prepare_trader(preparer: DebianPreparer, request: Request, *, prepare_native: Callable[[], None]) -> None:
     config = preparer.repo_config
+    layout = config.layout(request.cmake_profile)
     zpp = config.zetax_root / "zpp"
     vault = config.zetax_root / "zeta_vault"
     trader = config.zetax_root / "zeta_trader"
@@ -41,19 +43,16 @@ def prepare_trader(preparer: DebianPreparer, *, prepare_native: Callable[[], Non
     )
     for checkout, action, *targets in steps:
         run_command(
-            [sys.executable, checkout / "zbuild.py", action, *targets, "--profile", "release"],
+            [sys.executable, checkout / "zbuild.py", action, *targets, "--profile", request.profile],
             cwd=checkout,
             env=config.env,
         )
-    prefix = config.install_prefix
-    deps = prefix / "lib/cmake/zeta_deps/Release"
     with tempfile.TemporaryDirectory(prefix="zeta-trader-configure-") as directory:
         run_command(
             ["cmake", "-S", trader, "-B", directory, "-G", "Ninja",
-             "-DCMAKE_BUILD_TYPE=Release", "-DZETA_TRADER_BUILD_TESTS=OFF",
-             f"-DCMAKE_PREFIX_PATH={deps};{prefix}", f"-DCMAKE_INSTALL_PREFIX={prefix}"],
+             *layout.cmake_arguments(), "-DZETA_TRADER_BUILD_TESTS=OFF"],
             cwd=trader, env=config.env,
         )
     elapsed = time.monotonic() - started
-    log("I", f"zeta_trader Release development environment is ready at {config.install_prefix}")
-    print(f"ZETA_PREPARE_DONE status=0 project=zeta_trader profile=release elapsed_seconds={elapsed:.3f}")
+    log("I", f"zeta_trader {layout.build_type} development environment is ready at {layout.prefix}")
+    print(f"ZETA_PREPARE_DONE status=0 project=zeta_trader profile={request.profile} elapsed_seconds={elapsed:.3f}")

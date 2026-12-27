@@ -46,10 +46,11 @@ class RustWorkspaceManager:
         self.validate()
 
     def doctor(
-        self, *, application_tools: bool = True, check_cargo_tools: bool = True,
+        self, *, build_type: str, application_tools: bool = True, check_cargo_tools: bool = True,
         pending_source: bool = False, capabilities: Collection[str] | None = None,
     ) -> int:
         self.validate()
+        native_environment(self.project, self.repo_config, build_type=build_type, pending_source=pending_source)
         for program in ("rustc", "cargo", "rustfmt", "clippy-driver"):
             completed = run_command(
                 self.tool_command(program, "--version"),
@@ -75,7 +76,6 @@ class RustWorkspaceManager:
                 self.require_cargo_tool(cargo_tool)
         for rust_target in sorted(required_rust_targets):
             self.require_rust_target(rust_target)
-        native_environment(self.project, self.repo_config, pending_source=pending_source)
         print(
             f"ZETA_RUST_DONE status=0 toolchain={self.project.toolchain_spec['channel']} "
             f"manifest={self.project.manifest}"
@@ -99,7 +99,7 @@ class RustWorkspaceManager:
 
     def cargo_tool_root(self, name: str, version: str) -> Path:
         root = (
-            self.repo_config.install_prefix
+            self.repo_config.tool_prefix
             / "share"
             / "zeta_forge"
             / "rust-tools"

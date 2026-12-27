@@ -6,7 +6,7 @@ import re
 import shlex
 from pathlib import Path
 
-from .conan_openssl import _cmake_value
+from .conan_metadata import cmake_value
 
 
 def write_tls_pkgconfig(generators: Path, prefix: Path, profile: str) -> None:
@@ -21,8 +21,8 @@ def write_tls_pkgconfig(generators: Path, prefix: Path, profile: str) -> None:
         if len(candidates) != 1:
             raise RuntimeError(f"Expected one Conan {package} {profile} data file in {generators}")
         data = candidates[0]
-        folder = Path(_cmake_value(data, f"{recipe}_PACKAGE_FOLDER_{profile.upper()}"))
-        version = _cmake_value(generators / f"{package}ConfigVersion.cmake", "PACKAGE_VERSION")
+        folder = Path(cmake_value(data, f"{recipe}_PACKAGE_FOLDER_{profile.upper()}"))
+        version = cmake_value(generators / f"{package}ConfigVersion.cmake", "PACKAGE_VERSION")
         libraries = [folder / "lib" / archive for archive in archives]
         if not folder.is_absolute() or any(not library.is_file() for library in libraries):
             raise RuntimeError(f"Missing static Conan {package} libraries in {folder}")

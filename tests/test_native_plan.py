@@ -42,7 +42,7 @@ class NativePlanTests(unittest.TestCase):
             project = forge_project(ROOT / "zbuild.py", targets=targets)
             engine = project.engines["native"]
             engine.root = root
-            engine.config = replace(engine.config, install_prefix=root / "published")
+            engine.config = replace(engine.config, install_root=root / "published")
             self.assertEqual(project.defaults[-1], "fixture")
             output = io.StringIO()
             with (
@@ -60,7 +60,7 @@ class NativePlanTests(unittest.TestCase):
                             side_effect=AssertionError("tool used")):
                 self.assertEqual(cli(project, ["install", "fixture"]), 0)
             factory.assert_not_called()
-            self.assertEqual((root / "published/fixture.a").read_bytes(), b"fixture")
+            self.assertEqual((root / "published/Release/fixture.a").read_bytes(), b"fixture")
 
     def test_build_clean_and_publish_scopes_are_distinct(self) -> None:
         prefix = ROOT / "test-prefix"

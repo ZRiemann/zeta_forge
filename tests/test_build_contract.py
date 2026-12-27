@@ -294,6 +294,7 @@ class AdapterTests(unittest.TestCase):
             root = Path(directory)
             manager = mock.Mock()
             manager.project.source_patches = ()
+            manager.project.native_dependencies = ()
             manager.project.capabilities = ("dioxus-web-fullstack",)
             manager.project.catalog.capabilities = {
                 "dioxus-web-fullstack": {"cargo-tool": "dioxus-cli"},
@@ -344,8 +345,10 @@ class AdapterTests(unittest.TestCase):
                 engine.execute(request("test"), ("lib",))
             builder.build.assert_called_with(("unit_tests",), jobs=2)
             self.assertIn("--no-tests=error", run.call_args.args[0])
-            engine.execute(request("install"), ("lib",))
-            builder.install.assert_called_once_with(("library",))
+            builder.layout.prefix = root / "Release"
+            with mock.patch("zeta_forge.cmake_engine.install_components") as install:
+                engine.execute(request("install"), ("lib",))
+            install.assert_called_once_with(builder, ("library",), root / "Release")
 
     def test_cargo_profile_features_and_fullstack(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -521,6 +524,7 @@ class AdapterTests(unittest.TestCase):
                 root / "build/cargo",
             )
             manager = mock.Mock()
+            manager.project.native_dependencies = ()
             order: list[str] = []
             with (
                 mock.patch.object(engine, "manager", return_value=manager),
@@ -610,12 +614,12 @@ class AdapterTests(unittest.TestCase):
                 manager.project.capabilities = ("dioxus-web-fullstack",)
                 engine.preflight(request("doctor"), ("app",))
                 manager.doctor.assert_called_once_with(
-                    capabilities={"dioxus-web-fullstack"}, check_cargo_tools=True
+                    build_type="Release", capabilities={"dioxus-web-fullstack"}, check_cargo_tools=True
                 )
                 manager.doctor.reset_mock()
                 engine.preflight(request("rebuild"), ("app",))
                 manager.doctor.assert_called_once_with(
-                    capabilities={"dioxus-web-fullstack"}, check_cargo_tools=False, pending_source=True,
+                    build_type="Release", capabilities={"dioxus-web-fullstack"}, check_cargo_tools=False, pending_source=True,
                 )
                 manager.project.catalog.capabilities = {
                     "dioxus-web-fullstack": {"cargo-tool": "dioxus-cli"}
@@ -647,7 +651,7 @@ class AdapterTests(unittest.TestCase):
                 ):
                     engine.preflight(request("rebuild", platform=platform), names)
                     manager.doctor.assert_called_once_with(
-                        capabilities=expected, check_cargo_tools=False, pending_source=True,
+                        build_type="Release", capabilities=expected, check_cargo_tools=False, pending_source=True,
                     )
                     self.assertEqual(check_desktop.call_count, int("dioxus-desktop" in expected))
                     manager.doctor.reset_mock()
@@ -658,7 +662,8 @@ class AdapterTests(unittest.TestCase):
             engine = RustEngine(
                 root, mock.Mock(), {"app": RustTarget("app", root)}, root / "target"
             )
-            with mock.patch.object(engine, "manager"), mock.patch.object(engine, "build") as build:
+            with mock.patch.object(engine, "manager") as manager, mock.patch.object(engine, "build") as build:
+                manager.return_value.project.native_dependencies = ()
                 with self.assertRaisesRegex(RuntimeError, "missing"):
                     engine.preflight(request("run"), ("app",))
                 with (
@@ -767,7 +772,7 @@ class ForgeEntrypointTests(unittest.TestCase):
                 "ZETAX_ROOT": str(workspace),
                 "ZETA_3RD_DIR": "$HOME/sources",
                 "ZETA_GRPC_SRC_DIR": "$HOME/custom-grpc",
-                "ZETA_INSTALL_PREFIX": "~/.fixture",
+                "ZETA_INSTALL_ROOT": "~/.fixture",
                 "ZETA_CXX_STANDARD": "23",
                 "ZETA_APP_SRC_DIR": "",
             }
@@ -777,12 +782,12 @@ class ForgeEntrypointTests(unittest.TestCase):
                     project_source_defaults={"ZETA_APP_SRC_DIR": project / "src"},
                 )
             self.assertEqual(config.forge_root, forge)
-            self.assertEqual(config.install_prefix, root / ".fixture")
+            self.assertEqual(config.install_root, root / ".fixture")
             self.assertEqual(config.cxx_standard, "23")
             self.assertEqual(config.source_dir("ZETA_GRPC_SRC_DIR"), root / "custom-grpc")
             self.assertEqual(config.source_dir("ZETA_NNG_SRC_DIR"), root / "sources/nng")
             self.assertEqual(config.source_dir("ZETA_APP_SRC_DIR"), project / "src")
-            self.assertFalse(config.install_prefix.exists())
+            self.assertFalse(config.install_root.exists())
 
     def test_launcher_is_read_only_and_rejects_legacy_flags(self) -> None:
         for args, expected in (

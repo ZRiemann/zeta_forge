@@ -77,8 +77,7 @@ class CMakeBuilderTests(unittest.TestCase):
                         install = f"-DCMAKE_INSTALL_PREFIX={prefix}"
                         if name in ("grpc", "folly"):
                             self.assertEqual(
-                                builder.repo_config.env["ZETA_DEPS_STAGE"],
-                                str(engine.staging(req, "deps")),
+                                builder.args.deps_stage, engine.staging(req, "deps"),
                             )
                         if name == "folly":
                             self.assertEqual(args[9:14], [

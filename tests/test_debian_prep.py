@@ -216,6 +216,7 @@ class TraderPreparationTest(unittest.TestCase):
         script = FORGE / "common/prepare_debian.py"
         config = replace(load_repo_config(script), zetax_root=self.root, forge_root=self.forge)
         self.preparer = debian_prep.DebianPreparer(script_path=script, repo_config=config)
+        self.request = prepare_debian.Request("build", "release", 2, None)
 
     def test_project_option_dispatches_once(self) -> None:
         with (
@@ -226,7 +227,7 @@ class TraderPreparationTest(unittest.TestCase):
             mock.patch.object(prepare_debian.NativeEngine, "prepare_install") as native,
         ):
             self.assertEqual(prepare_debian.main(), 0)
-            prepare.assert_called_once_with(self.preparer, prepare_native=mock.ANY)
+            prepare.assert_called_once_with(self.preparer, mock.ANY, prepare_native=mock.ANY)
             prepare.call_args.kwargs["prepare_native"]()
         native.assert_called_once_with(mock.ANY, ("deps", "hpx", "nng"))
         request = native.call_args.args[0]
@@ -241,7 +242,7 @@ class TraderPreparationTest(unittest.TestCase):
             mock.patch.object(trader_preparation, "run_command", steps.command),
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
-            trader_preparation.prepare_trader(self.preparer, prepare_native=steps.native)
+            trader_preparation.prepare_trader(self.preparer, self.request, prepare_native=steps.native)
 
         expected = (
             (self.zpp, "install", "zpp", "zpp_nng", "zpp_hpx"),
@@ -265,14 +266,27 @@ class TraderPreparationTest(unittest.TestCase):
             ),
             mock.call.command(
                 ["cmake", "-S", self.trader, "-B", mock.ANY, "-G", "Ninja",
-                 "-DCMAKE_BUILD_TYPE=Release", "-DZETA_TRADER_BUILD_TESTS=OFF",
-                 f"-DCMAKE_PREFIX_PATH={self.preparer.repo_config.install_prefix}/lib/cmake/zeta_deps/Release;"
-                 f"{self.preparer.repo_config.install_prefix}",
-                 f"-DCMAKE_INSTALL_PREFIX={self.preparer.repo_config.install_prefix}"],
+                 *self.preparer.repo_config.layout("Release").cmake_arguments(),
+                 "-DZETA_TRADER_BUILD_TESTS=OFF"],
                 cwd=self.trader, env=self.preparer.repo_config.env,
             ),
         ])
         self.assertIn("ZETA_PREPARE_DONE status=0", output.getvalue())
+
+    def test_debug_selection_reaches_every_command(self) -> None:
+        with (
+            mock.patch.object(self.preparer, "run"),
+            mock.patch.object(trader_preparation, "ensure_rust_toolchain"),
+            mock.patch.object(trader_preparation, "run_command") as run,
+        ):
+            trader_preparation.prepare_trader(
+                self.preparer, replace(self.request, profile="debug"), prepare_native=mock.Mock(),
+            )
+        for call in run.call_args_list[:-1]:
+            self.assertEqual(call.args[0][-2:], ["--profile", "debug"])
+        self.assertIn("-DCMAKE_BUILD_TYPE=Debug", run.call_args.args[0])
+        self.assertIn(f"-DCMAKE_INSTALL_PREFIX={self.preparer.repo_config.install_root}/Debug",
+                      run.call_args.args[0])
 
     def test_failed_publication_stops_before_downstream_commands(self) -> None:
         native = mock.Mock(side_effect=CommandError("publication failed"))
@@ -284,7 +298,7 @@ class TraderPreparationTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as output,
             self.assertRaisesRegex(CommandError, "publication failed"),
         ):
-            trader_preparation.prepare_trader(self.preparer, prepare_native=native)
+            trader_preparation.prepare_trader(self.preparer, self.request, prepare_native=native)
         run.assert_not_called()
         self.assertNotIn("nodejs", host.call_args.kwargs["extra_packages"])
         self.assertNotIn("ZETA_PREPARE_DONE status=0", output.getvalue())
@@ -301,7 +315,7 @@ class TraderPreparationTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as output,
             self.assertRaisesRegex(CommandError, "native configure failed"),
         ):
-            trader_preparation.prepare_trader(self.preparer, prepare_native=mock.Mock())
+            trader_preparation.prepare_trader(self.preparer, self.request, prepare_native=mock.Mock())
         self.assertNotIn("ZETA_PREPARE_DONE status=0", output.getvalue())
 
     def test_missing_checkout_fails_before_installing_host_packages(self) -> None:
@@ -311,6 +325,6 @@ class TraderPreparationTest(unittest.TestCase):
             mock.patch.object(self.preparer, "run") as host,
             self.assertRaisesRegex(RuntimeError, "Missing zeta_vault checkout"),
         ):
-            trader_preparation.prepare_trader(self.preparer, prepare_native=native)
+            trader_preparation.prepare_trader(self.preparer, self.request, prepare_native=native)
         host.assert_not_called()
         native.assert_not_called()

@@ -8,14 +8,16 @@ import stat
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from . import conan_abseil
 from .conan_openssl import MANIFEST_NAME, validate_openssl_package
-from .conan_policy import SHARED_TLS_PACKAGES
+from .conan_policy import ABSEIL_REFERENCE, SHARED_TLS_PACKAGES
 from .conan_state import active_generation
+from .install_layout import DEPS_PATH
 from .process import run_command
 from .state_io import digest_json, file_digest, read_json, write_json
 
 RECEIPT_NAME = ".zeta-build-complete.json"
-RECEIPT_SCHEMA = 1
+RECEIPT_SCHEMA = 3
 
 
 def verify_shared_tls(
@@ -145,7 +147,7 @@ def conan_identity(forge_root: Path, target: str, profile: str, output_folder: P
 
 
 def external_references(
-    candidate: Path, target: str, native_profile: str, conan: dict | None, rapidjson: Path | None
+    candidate: Path, target: str, conan: dict | None, rapidjson: Path | None
 ) -> list[dict]:
     refs = []
     graph = conan["graph"] if conan else ()
@@ -154,7 +156,13 @@ def external_references(
         if node["context"] == "host" and package:
             refs.append({"kind": "conan", "path": package, "ref": node["ref"]})
     if target == "deps":
-        manifest = candidate / "lib" / "cmake" / "zeta_deps" / native_profile / MANIFEST_NAME
+        abseil = [node for node in graph if node["context"] == "host"
+                  and node["ref"].startswith(f"{ABSEIL_REFERENCE}#")]
+        if len(abseil) != 1 or str(conan_abseil.package_folder(
+            candidate / DEPS_PATH, abseil[0]["settings"]["build_type"],
+        )) != abseil[0]["package_folder"]:
+            raise RuntimeError(f"Staged Abseil disagrees with the Forge Conan resolution at {candidate}")
+        manifest = candidate / DEPS_PATH / MANIFEST_NAME
         data = read_json(manifest, artifact="staged OpenSSL manifest")
         package = data.get("package_dir")
         expected = {

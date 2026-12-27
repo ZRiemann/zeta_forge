@@ -14,6 +14,7 @@ from zeta_forge.build_log import log
 from zeta_forge.build_ops import destdir_path, remove_generated, validate_generated_path
 from zeta_forge.cmake_builder import CMakeProjectBuilder, CommonBuildArgs
 from zeta_forge.config import RepoConfig, load_repo_config
+from zeta_forge.native_transaction import locked_prefix
 from zeta_forge.process import require_command
 from zeta_forge.state_io import writer_lock
 
@@ -83,7 +84,7 @@ class NativeEngine:
         self.registrations = {registration.spec.name: registration for registration in registrations}
 
     def plan(self, request: Request, names: tuple[str, ...]) -> NativePlan:
-        return plan_native(request, names, self.root, self.config.install_prefix, targets=self.targets)
+        return plan_native(request, names, self.root, self.config.layout(request.cmake_profile).prefix, targets=self.targets)
 
     def staging(self, request: Request, name: str) -> Path:
         return staging_directory(self.root, request.profile, name)
@@ -132,7 +133,7 @@ class NativeEngine:
             if conan:
                 native_artifacts.verify_shared_tls(name, plan.profile, conan["graph"], prerequisite_receipts.get("deps"))
             references = native_artifacts.external_references(
-                candidate, name, plan.native_profile, conan, rapidjson
+                candidate, name, conan, rapidjson
             )
             receipt = native_artifacts.make_receipt(
                 candidate, name, plan.profile,
@@ -150,16 +151,15 @@ class NativeEngine:
 
     def builder(self, request: Request, name: str) -> NativeBuilder:
         prefix = self.staging(request, name)
-        environment = dict(self.config.env, ZETA_INSTALL_PREFIX=str(prefix))
         registration = self.registrations[name]
-        if "deps" in registration.spec.prerequisites:
-            environment["ZETA_DEPS_STAGE"] = str(self.staging(request, "deps"))
-        config = replace(self.config, install_prefix=prefix, env=environment)
+        deps = self.staging(request, "deps") if "deps" in registration.spec.prerequisites else None
         return registration.builder(
             script_path=self.root / "builder" / name / "project.py",
-            repo_config=config,
+            repo_config=self.config,
             args=CommonBuildArgs(
                 request.cmake_profile,
+                stage_prefix=prefix,
+                deps_stage=deps,
                 jobs=request.jobs,
                 refresh_conan_lock=NativeOptions.from_request(request).refresh_conan_lock,
             ),
@@ -176,6 +176,7 @@ class NativeEngine:
             build_dirs=[str(plan.build_directory(name)) for name in plan.order],
             staging={name: str(plan.staging(name)) for name in plan.order},
             install_prefix=str(plan.install_prefix) if plan.install_prefix is not None else None,
+            publication_prefix=str(self.config.layout(plan.native_profile).prefix),
             clean_scope=list(plan.clean_scope),
         )
         if NativeOptions.from_request(request).refresh_conan_lock:
@@ -197,8 +198,10 @@ class NativeEngine:
                 require_command("conan")
 
     def _publish_plan(self, plan: NativePlan) -> None:
-        native_publish.publish(
-            self.config.install_prefix, plan.root,
+        if plan.install_prefix is None:
+            raise ValueError("Publication requires an install plan")
+        native_publish.publish_locked(
+            plan.install_prefix.resolve(), plan.root,
             tuple((name, plan.profile, plan.staging(name)) for name in plan.publish_scope),
             required_dependencies={
                 name: self.registrations[name].spec.prerequisites
@@ -211,17 +214,20 @@ class NativeEngine:
         deps_plan = self.plan(request, ("deps",))
         self.preflight(request, ("deps",))
         # Another build must not replace a stage between planning and publication.
-        with self.stage_locks(request.profile, tuple(self.registrations)):
+        with (
+            self.stage_locks(request.profile, tuple(self.registrations)),
+            locked_prefix(self.config.layout(request.cmake_profile).prefix) as prefix,
+        ):
             log("I", f"refresh staged deps profile={request.profile}")
             self.stage_build(request, deps_plan, "deps")
             deps = self.require_built(request, "deps")
             affected = native_publish.upgrade_dependents(
-                self.config.install_prefix, request.profile, "deps", deps["artifact_id"],
+                prefix, request.profile, "deps", deps["artifact_id"],
             )
             build_plan = self.plan(request, (*names, "deps", *affected))
             install_plan = self.plan(replace(request, action="install"), build_plan.order)
             log(
-                "I", f"prepare profile={request.profile} prefix={self.config.install_prefix} "
+                "I", f"prepare profile={request.profile} prefix={prefix} "
                 f"publish={' '.join(install_plan.order)} affected={' '.join(affected) or 'none'}",
             )
             self.preflight(request, build_plan.order)
@@ -263,7 +269,7 @@ class NativeEngine:
     def execute(self, request: Request, names: tuple[str, ...]) -> None:
         plan = self.plan(request, names)
         if plan.install_prefix is not None:
-            with self.stage_locks(plan.profile, plan.publish_scope):
+            with self.stage_locks(plan.profile, plan.publish_scope), locked_prefix(plan.install_prefix):
                 self._publish_plan(plan)
             return
         with self.stage_locks(plan.profile, (*plan.clean_scope, *plan.build_scope)):

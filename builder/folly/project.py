@@ -21,7 +21,7 @@ class FollyBuilder(ForgeConanProjectBuilder):
         return "Set ZETA_FOLLY_SRC_DIR to a local checkout or initialize the submodule with: git submodule update --init --recursive 3rd/folly"
 
     def configure_command(self) -> list[object]:
-        install_prefix = self.repo_config.install_prefix
+        install_prefix = self.install_prefix
         return [
             *self.configure_arguments(suppress_dev_warnings=True),
             f"-DCMAKE_TOOLCHAIN_FILE={self.conan_toolchain_file}",

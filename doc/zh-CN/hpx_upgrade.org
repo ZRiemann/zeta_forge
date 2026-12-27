@@ -34,7 +34,7 @@ HPX Builder 同步固定 stdexec 为该上游快照采用的
 上游 examples/tests 继续关闭，tools 继续开启。
 
 源码覆盖变量 =ZETA_HPX_SRC_DIR= / =ZETA_3RD_DIR= 必须指向预期 checkout。
-安装前缀沿用 =ZETA_INSTALL_PREFIX=，默认 =~/.local=。
+Release 安装到 =<root>/Release= ，=ZETA_INSTALL_ROOT= 默认 =~/.local/zetax=。
 不修改代理环境、应用 JSON 或 HPX INI 配置。
 
 * 相对此前快照的变化：2026-10-22

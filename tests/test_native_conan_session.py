@@ -159,15 +159,18 @@ class NativeConanSessionTests(unittest.TestCase):
         self.assertEqual(original, sanitize_profiles(profiles(4, "http://user:new@b")))
         self.assertNotIn("password", json.dumps(original))
 
-    def test_session_fingerprint_tracks_policy_cppstd_and_patch_content(self) -> None:
+    @mock.patch("zeta_forge.conan_abseil.source_revision", return_value="a" * 40)
+    def test_session_fingerprint_tracks_recipe_inputs(self, source_revision) -> None:
         config = ForgeEngine(ROOT / "zbuild.py").config
         args = ForgeEngine(ROOT / "zbuild.py").builder(request("build"), "deps").args
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             builder = root / "builder"
             shutil.copytree(ROOT / "builder/boost", builder / "boost")
+            shutil.copytree(ROOT / "builder/abseil", builder / "abseil")
             shutil.copyfile(ROOT / "builder/conanfile.py", builder / "conanfile.py")
             config = replace(config, builder_dir=builder, env={})
+
             def fingerprint(current_config, current_args=args):
                 session = ConanSession("deps", current_config, current_args, root / "output")
                 host = {"settings": {"compiler.cppstd": current_config.cxx_standard}, "conf": {}}
@@ -180,11 +183,16 @@ class NativeConanSessionTests(unittest.TestCase):
             self.assertEqual(fingerprint(config, replace(args, jobs=8)), initial)
             self.assertNotEqual(fingerprint(replace(config, cxx_standard="23")), initial)
             self.assertNotEqual(fingerprint(replace(config, env={"ZETA_FMT_VERSION": "11.2.0"})), initial)
-            patch = builder / "boost/cobalt-openssl-b2.patch"
-            before = patch.stat()
-            patch.write_bytes(patch.read_bytes() + b"\n")
-            os.utime(patch, ns=(before.st_atime_ns, before.st_mtime_ns))
+            source_revision.return_value = "b" * 40
             self.assertNotEqual(fingerprint(config), initial)
+            for filename in ("boost/cobalt-openssl-b2.patch", "abseil/grpc-source.patch"):
+                with self.subTest(filename=filename):
+                    baseline = fingerprint(config)
+                    patch = builder / filename
+                    before = patch.stat()
+                    patch.write_bytes(patch.read_bytes() + b"\n")
+                    os.utime(patch, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    self.assertNotEqual(fingerprint(config), baseline)
 
     def test_refresh_preview_and_incompatible_actions(self) -> None:
         project = forge_project(ROOT / "zbuild.py")
@@ -217,7 +225,7 @@ class NativeConanSessionTests(unittest.TestCase):
 
             def session(refresh=False):
                 value = ConanSession("deps", config, replace(args, refresh_conan_lock=refresh), output)
-                value.__dict__["inputs"] = {"fixture": True}
+                value.__dict__["inputs"] = {"abseil_gitlink": "fixture"}
                 value.run = mock.Mock(side_effect=run_conan)
                 return value
 
@@ -237,8 +245,11 @@ class NativeConanSessionTests(unittest.TestCase):
                 path = Path(next(arg.split("=", 1)[1] for arg in command if str(arg).startswith("--out-file=")))
                 path.write_text(json.dumps(graph))
 
-            with mock.patch(
-                "zeta_forge.conan_session.conan_boost.prepare_boost_recipe", return_value="boost/1.91.0"
+            with (
+                mock.patch("zeta_forge.conan_boost.prepare_boost_recipe", return_value="boost/1.91.0"),
+                mock.patch("zeta_forge.conan_libpq.prepare_libpq_recipe", return_value="libpq/17.12"),
+                mock.patch("zeta_forge.conan_abseil.prepare_abseil_recipe", return_value="abseil/fixture"),
+                mock.patch("zeta_forge.conan_abseil.verify_resolution"),
             ):
                 initial = session()
                 initial.ensure_generators()

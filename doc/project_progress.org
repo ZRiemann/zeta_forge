@@ -2,6 +2,8 @@
 
 [[file:../readme.org][Project]] | [[file:en/phase2_native_delivery.org][Phase 2 design]] | [[file:zh-CN/phase2_native_delivery.org][简体中文设计]]
 
+[[#phase-4][Phase 4 delivery]] | [[file:en/phase4_profile_isolation.org][Release and Debug isolation]] | [[file:zh-CN/phase4_profile_isolation.org][中文方案]]
+
 * Baseline and authority
 
 Snapshot: 2026-11-12, Asia/Shanghai. VERSION =v1.14.0=; HEAD
@@ -692,3 +694,948 @@ the targeted Owl Release build passed. All 210 Forge Python tests passed.
   OpenSSL unittest run passed 25 checks.
 - Trader consumes the published configs. zsa owns PostgreSQL and ClickHouse
   server packages and the separate development instance lifecycle.
+
+* Phase 4 installation isolation
+:PROPERTIES:
+:CUSTOM_ID: phase-4
+:END:
+
+2026-12-27, Asia/Shanghai. Forge completed Phase 4 and delivered its
+[[file:en/architecture.org::#profile-installation][installation contract]] and [[file:en/phase4_profile_isolation.org][Stages 4.1–4.8]] in [[file:../release_history.org::#v2.0.0][v2.0.0]].
+The table records Forge delivery and integration acceptance against the
+tested sibling working trees. Each sibling owns its version and commit.
+The [[#phase-4-follow-ups][deferred checks]] remain tracked separately.
+
+| Stage / owner | State | Implemented | Evidence and follow-ups | Forge delivery |
+|---------------+-------+-------------+---------------------------+----------|
+| [[file:en/phase4_profile_isolation.org::#stage-4-1][4.1]] Forge | delivered | Immutable layout, request binding and previews | Final layout, mixed Trader and import checks passed. 22 non-Android previews passed across ten projects. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-2][4.2]] Forge | delivered | Schema 3 stages, profile owners, schema 2 recovery, mode checks, draft cleanup, local Abseil, batched directory sync and unchanged install checks | Release and Debug five-target HDD benchmarks passed. Dec 27 full file verification passed on four prefixes. VM power-loss recovery is a [[#phase-4-follow-ups][non-blocking follow-up]]. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-3][4.3]] Forge | delivered | Repeated CMake import checks, cache invalidation, locked component staging and per-target run records | Negative checks and run fixtures passed. The Dec 18 warm root switch reconfigured six trees and relinked ten executables. Four consumer checks passed again. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-4][4.4]] zpp, Vault | delivered | Core, optional packages, client components and Linux CLI RPATH | Dec 27 both install orders passed the zpp and Vault checks, including 40 Vault tests per profile per order. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-5][4.5]] Forge | delivered | Rust input receipts, NNG override checks, Cargo invalidation, run records and shared tools | Owl passed both profiles after switching roots with the original Cargo cache. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-6][4.6]] Agent, zgent, Trader | delivered | Applications use published packages and matching profiles | Agent, zgent, Trader C++ and Owl Desktop passed both offline profiles on the first root. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-7][4.7]] Forge and callers | delivered | Profile-aware Debian preparation, tests and bilingual build instructions | Plan fixtures and Release shell selection passed. Repeated host preparation is a [[#phase-4-follow-ups][non-blocking follow-up]]. | v2.0.0 |
+| [[file:en/phase4_profile_isolation.org::#stage-4-8][4.8]] Workspace | delivered | Ten-repository previews, native acceptance and Practice Desktop startup | Both installation orders, downstream steps, Cargo and CMake root switches, zust/zzg, Cat Rust and NNG cleanup passed. Final integrity checks passed for 4/4 prefixes and 20/20 receipts. Plan D launcher 90/90 and WebView functionality 15/15 passed. GPU exit moved to [[file:../../zeta_practice/doc/project_progress.org::#phase-3][Practice Phase 3]]. Android host checks passed in both profiles. Pixel 8 checks paused. | v2.0.0 |
+
+** Read-only baseline
+
+The working checkouts were zeta_agent =9565b02=, zeta_cat =2734299=,
+zeta_forge =7ff7a37=, zeta_practice =9985aa4=, zeta_trader =fbbfbe5=,
+zeta_vault =cb5bdb5=, zgent =e17b0a8=, zpp =54043e9=, zust =3c27f5e=
+and zzg =2b9735c=. Commands used =python3 -B zbuild.py= from each checkout.
+Only the summary is retained.
+
+- All 20 default =build --profile <profile> --dry-run= previews succeeded.
+  With no prefix override, =install <target> --profile <profile> --dry-run=
+  for Forge =deps=, zpp =zpp= and Vault =zeta_vault_cpp= selected =~/.local=
+  for both profiles in all six previews.
+- zpp =doctor zpp= and Vault =doctor= passed with =--profile release=.
+  Both exited 1 with =--profile debug= because the existing default prefix
+  lacks =lib/cmake/zeta_deps/Debug=.
+- With =ZETA_INSTALL_PREFIX= explicitly set to =~/.local/zetax/Debug=,
+  =metadata <target> --profile debug --dry-run= exited 1 for =zeta_agent_cli=
+  (stale metadata identity), =zgent= and =zeta_trader_hpx= (missing
+  configuration tokens). Recheck against fresh configurations.
+- No configuration, build, installation, test suite, service launch, host
+  preparation or old-prefix cleanup ran. These checks describe the pre-change baseline.
+
+** Implementation evidence
+
+On 2026-12-15, 46 focused layout, import, native delivery, CMake and run tests
+passed after correcting a fixture directory and preview prefix lookup. The initial publication fixtures covered both installation orders
+and cleanup. The following checks used Ubuntu 26.10 on x86-64.
+
+*** Before the shared Abseil change
+
+- Temporary runs re-created deps metadata from retained Conan generators.
+  Targeted NNG, zpp, zpp_nng, Vault C and C++ clients and CLI installations
+  passed for Debug and Release. Separate C and C++ programs ran with each
+  profile, including a root containing spaces, a second installation root
+  and single-profile installations. Release hashes for NNG, zpp and Vault
+  were unchanged after Debug installation. Vault passed 24 unit tests per
+  profile. With =LD_LIBRARY_PATH= pointing at the opposite profile,
+  =readelf -d= and =ldd= confirmed that both installed Linux CLIs selected
+  the adjacent library after the RPATH correction.
+- Both Rust NNG/OpenSSL probes ran. An independent offline Cargo fixture
+  rebuilt and ran across two roots per profile using a shared target tree
+  and the selected Conan zlib archive. Agent runtime tests and zgent_core
+  builds passed for both profiles. No trading services were started.
+- Reinstalled existing Release HPX, Folly and gRPC build outputs into
+  temporary stages with read-only checkout inputs. Linked and ran a
+  zpp_hpx/zpp_folly consumer. Trader configured with CTP v6.7.10 in Release.
+  Debug failed at missing HPX Asio with Release present. Five Release and
+  two Debug manual consumers passed after isolating gRPC's Abseil imports.
+  A separate ClickHouse decimal consumer then failed to link in Release.
+  gRPC headers in the common prefix selected =lts_20260526= while the
+  ClickHouse archive expected =lts_20260107=. The initial import fix was
+  superseded. These checks do not establish acceptance of the new graph.
+
+*** Single-source dependency change and checks
+
+- The user selected one source, the gRPC Abseil gitlink
+  =5650e9cf76d3be4318d5fa3af38ee483ddfd5e4a=. Both offline Conan graphs
+  selected =abseil/20260526.0@zetax/forge= for clickhouse-cpp 2.6.1.
+  A configure-only check with existing generators selected the gRPC package
+  provider. This initial check covered configuration only.
+- The first operator run exposed a missing writable =/dev/null= inside
+  bubblewrap. The fixed mount passed =doctor deps=. The next run built the
+  Release Abseil package but Conan rejected a self-edge in =absl_strings=
+  during ClickHouse generation. The local packaging patch now drops direct
+  self-edges. Reprocessing the actual CMake export produced an acyclic
+  216-component graph with only that edge removed.
+- The operator's =phase4.sh deps release= passed on 2026-12-15 with the
+  revised local package. All 382 published files matched their SHA-256
+  values. The schema 3 receipt and the Release owner identified the same
+  artifact. The ClickHouse decimal probe linked and ran. The archive
+  exported =ColumnDecimal::Append= with =absl::lts_20260526::int128=.
+  A separate probe passed with stale Debug hints. On 2026-12-16 an
+  offline gRPC configure using this publication selected the same Abseil
+  package in Ninja and no bundled Abseil build. The operator's gRPC step
+  reused the retained deps lock.
+- Published the same Release deps stage in a second temporary root. Built
+  and installed only =zpp=, =zeta_vault_cpp= with its C client and
+  =zeta_vault_ctl=. Both external C and C++ executables ran and resolved
+  Vault from this root. With a Debug library path injected, the CLI still
+  selected the Release library using =$ORIGIN/../lib=.
+- A configure-only consumer used the current gRPC and Protobuf CMake
+  exports with placeholder archives. It exposed 18 gRPC targets missing
+  =Threads::Threads=. After the loader resolved the system Threads module,
+  the consumer and the offline gRPC configuration passed.
+- On 2026-12-16 the operator's =phase4.sh grpc release= passed, including
+  pkg-config and the ClickHouse and gRPC combined ABI probe. A separate
+  rerun of the installed-package probe returned 0. Both owner IDs matched
+  the staged artifacts (382 deps and 851 gRPC files). The Debug snapshots
+  matched. The 15-job =native release= preview passed.
+- On 2026-12-16 the operator's =phase4.sh native release= passed. All
+  five installed owner IDs matched the staged artifacts. Cobalt, NNG,
+  gRPC, HPX and Folly passed 5/5 CTest checks. The Rust NNG/OpenSSL
+  probe ran successfully. Debug was absent before and after the run.
+  The 15-job =deps debug= preview passed.
+- The operator script now snapshots the other prefix even on failure.
+  All six previews passed. A temporary fixture detected a changed file
+  and an added symlink, and retained the original exit status when the
+  other prefix was unchanged. This guard applies to subsequent runs.
+- =python3 -B -m unittest discover -s tests= passed 221 tests including
+  architecture, layout, publication, recovery, Conan, Rust and host fixtures.
+  =python3 -B tests/manual/cmake_consumers.py= passed four tests. Trader's
+  =python3 -B -m unittest discover -s tests/python -p 'test_zbuild*.py'=
+  passed 30 tests. The ten default builds plus Android and Practice desktop
+  were previewed in both profiles with a temporary root. No actual Gradle,
+  Dioxus, Zig or workspace-wide clean and rebuild is implied.
+- Changed Python files passed Ruff import checks. Forge's configured check
+  reported 69 findings versus 71 in the same tracked files at HEAD, with
+  no new diagnostics. Other affected projects passed. Raw logs are local
+  temporary artifacts only. The operator script writes =<step>-<profile>.log=
+  under the chosen evidence directory.
+
+*** Stage 4.2 publication optimization
+
+2026-12-16, uncommitted Phase 4 worktree at =7ff7a37=. Prior five-target
+Release results above predate this publisher. The baseline consists of the
+two pre-optimization working files, unavailable from HEAD alone.
+
+- =python3 -B -m unittest discover -s tests= passed 227 tests. The process
+  fixture interrupted publication or recovery at 11 points, then recovered
+  twice. Checks include modes, links, ownership, unrelated files and the
+  other profile. Injected sync failures retained recovery evidence. Separate
+  pre-change writer probes recovered old content before the index rename
+  and new content afterwards. Ruff and import checks passed on touched Python.
+- A 256-file fixture reduced apply directory sync calls from 523 to 20
+  and payload copies from 2 MiB to 1 MiB. Identical reinstall copied no
+  payload and performed no transaction sync. Real deps from read-only
+  staging installed twice per profile in both orders in separate temporary
+  roots containing spaces. Installed inventories and owner IDs stayed stable.
+- [[file:../tests/manual/native_delivery/publication_benchmark.py][Install-only benchmark]] on ext4 HDD, five synthetic targets with eight
+  small files each. Three alternating trials per implementation. Median
+  first install fell from 5.973 to 2.310 s for Release and 5.183 to 1.783 s
+  for Debug. Both used 14 apply directory syncs versus 88. A tmpfs smoke
+  run reduced Release time by only 24%. Local fixture JSON logs and baseline modules are
+  retained outside the checkout in the operator's temporary test directory.
+- The real Release five-target HDD benchmark completed all 18 timed runs.
+  Median first install improved from 453.286 to 34.613 s (92.4%).
+  Apply directory syncs decreased from 10,876 to 1,122 (89.7%).
+  Both exceeded the Stage 4.2 thresholds. Incremental install improved
+  from 365.555 to 49.954 s and identical reinstall from 30.283 to 2.827 s.
+  All three revised identical reinstalls retained their transaction ID
+  and used zero apply directory syncs. Raw evidence is
+  =publication-benchmark-release.log= in the operator's Phase 4 directory.
+- The 15-job =native debug= validation passed. Installed artifact and
+  dependency IDs matched the Debug stage receipts for deps, gRPC, HPX,
+  Folly and NNG. All five CTest consumers passed. The ClickHouse/gRPC
+  joint probe and Rust NNG/OpenSSL probe also passed on independent reruns.
+  The Release snapshots were byte-identical. Raw evidence is
+  =native-debug.log= and =native-debug.Release.{before,after}.json= in
+  the same directory.
+
+- Reviewed on 2026-12-17, =publication-benchmark-debug.log= contains all 18
+  timed cases. Median first install fell from 652.629 to 76.939 s (88.2%),
+  apply directory syncs from 10,876 to 1,122 (89.7%). Both thresholds passed.
+  Incremental install fell from 461.464 to 58.573 s and identical reinstall
+  from 116.238 to 10.054 s. All three revised reinstalls preserved the
+  transaction ID and performed zero apply directory syncs.
+
+Process interruption does not verify storage durability after power loss.
+The [[#phase-4-follow-ups][VM follow-up]] tracks that separate test.
+
+*** Stage 4.4 installed consumers
+
+On 2026-12-17 the 15-job Release then Debug runs in =zpp-vault.log=
+installed zpp, NNG, Folly and HPX wrappers plus Vault clients and CLI.
+Vault passed 40/40 tests per profile. Both opposite-prefix snapshot pairs
+matched. With the other profile on =LD_LIBRARY_PATH=, each CLI resolved
+Vault from its adjacent lib directory.
+
+Three external CMake/Ninja executables per profile built and ran offline
+using installed configs. The C client queried Vault status. The C++20
+client released an empty Vault buffer and parsed and cloned an NNG URL.
+The module probe queried the HPX version and demangled a name with Folly.
+Verbose links showed matching zpp, NNG, Folly and HPX archives, including
+=libhpx_cored.a= in Debug. No opposite prefix or Forge staging paths
+appeared. =LD_DEBUG=libs= confirmed all four clients loaded the matching
+=libzeta_vault.so.1=. Probe sources and logs are temporary local evidence.
+
+*** 2026-12-17 Offline downstream acceptance (14/14 steps)
+
+In =downstream-dual.log= both profiles built Agent CLI, zgent and all
+three Trader services. Agent passed 1/1 and Trader passed 71/71 CTest
+cases per profile. zgent has no registered tests. The six CMake caches
+and Ninja files referenced only their matching installed profile and
+no Forge staging paths. No trading service was started.
+
+Owl Desktop Release stopped at =npm ci= with no cached tarballs and
+network access disabled. A
+read-only mount of the existing Owl npm tree passed manifest comparison,
+version and lock metadata checks for nine packages and an offline
+esbuild 0.25.9 version probe.
+
+The retry in =owl-dual.log= passed all four build/test steps. Each
+profile passed 305 tests with one ignored. In a separate offline check,
+each matching C++ =chart_tests_exe= generated fresh fixtures in tmpfs and
+the ignored Rust =cross_language_chart_reply_and_truncation= passed.
+Cargo build scripts selected static NNG from the matching installed lib
+directory and static ssl/crypto from the corresponding Conan package
+(Release =opens1b6bd3d884aea=, Debug =opens9801bf965d359=). Neither ELF
+listed dynamic NNG or OpenSSL dependencies. Both =cargo-target/release=
+and =cargo-target/debug= retained distinct Owl inodes and ELF build IDs.
+
+*** 2026-12-18 Forge native Debug then Release
+
+On the fresh reverse-order root, Debug alone configured zpp. Release
+configuration failed even with Debug on the search path. Debug packages
+rejected Release explicitly and the Rust probe rejected the missing
+Release OpenSSL manifest. Both native runs passed build, install and
+5/5 CTest cases. The 5,725-entry Debug snapshots before and after Release
+were byte-identical. Each profile recorded deps, gRPC, HPX, Folly and NNG
+with no pending transaction. With both installed, the Abseil probe, five
+C++ consumers and Rust smoke executable passed again offline per profile.
+
+*** 2026-12-18 Reverse zpp and Vault installation
+
+Debug then Release each installed four zpp components and three Vault
+components. Vault passed 40/40 tests per profile. Both opposite-profile
+snapshot pairs matched byte for byte. Both CLIs resolved their own Vault
+library with the opposite lib directory on =LD_LIBRARY_PATH=.
+
+Six external executables built and ran offline against the second root.
+The C status and C++ secret/NNG probes loaded the matching Vault library
+in all four loader traces. The HPX/Folly probes queried the HPX version
+and demangled a name. Link commands used =libhpx_cored.a= for Debug and
+=libhpx_core.a= for Release with no old root, staging or opposite prefix.
+
+*** 2026-12-18 Owl root switch with a warm Cargo cache
+
+With the first installation hidden, both profiles rebuilt nng-sys and
+Owl in their original Cargo target directories. New build-script outputs
+selected the second root's matching NNG directory and the same per-profile
+Conan OpenSSL packages. Older fingerprints remained in the cache. Both
+executables acquired new inodes and timestamps matching new Cargo outputs.
+Debug SHA-256 changed and Release remained byte-identical. The log did
+not capture a linker map. Each profile passed 305 tests plus the separately
+rerun ignored chart test with fresh C++ fixtures.
+
+*** 2026-12-18 CMake root switch with existing build trees
+
+All 10 offline steps passed in =cmake-warm-cache.log=. With the old
+installation hidden, Agent, zgent and Trader reconfigured all six original
+build trees. CMake caches and Ninja files referenced only the matching
+second-root profile. Ninja relinked ten executables. Their ELF search
+paths contained no old or opposite prefix. =ldd= found no missing libraries
+and resolved Vault from the matching second-root lib directory for all six
+Trader binaries. No services were started. Per profile, Agent passed 1/1
+and Trader passed 71/71 CTest cases. zgent has no registered tests.
+
+*** 2026-12-18 Locked dependency preparation and Practice Web/Desktop
+
+The recorded zust Debug build stopped before zzg because the offline
+cache lacked smallvec 1.16.3. Locked fetches for zust and zeta_practice
+preserved both lockfile hashes. Offline locked metadata now passes for
+zust. The subsequent retry is recorded below.
+
+Practice revision =9985aa49c9a976c0f3a8643be9a878d53b50d527= passed
+Web and Desktop builds and tests in both profiles. The combined suites
+reported 108 passes per profile, zero failures and one ignored real-display
+GTK/WebKit test. All six recorded SHA-256 values verified after Release,
+including the Debug Web server, desktop launcher and portable archive.
+
+*** 2026-12-18 zust and zzg offline retry
+
+All 12 build, test and rebuild steps passed in =rust-zig-retry.log=
+for zust =3c27f5ed774c2034503063ee656279b164a8da10= and zzg
+=2b9735c8e02e2839bcce9c68de45be7c71dad6f5=. zust reported 12 tests
+passed per profile. Both Zig suites exited successfully. Release builds
+preserved Debug outputs. Rebuilding either profile preserved the other
+profile's two Rust libraries and Rust and Zig logging executables.
+All eight saved SHA-256 checks passed on independent verification.
+
+*** 2026-12-18 zeta_cat Rust server and Linux client
+
+At revision =27342996c1a8cbe2f8430163b2fcd9770fa40d64= all six offline
+build, test and rebuild steps in =cat-rust-dual.log= passed. Each profile
+reported 30 passes, zero failures and zero ignored tests. Release build
+preserved Debug. Each rebuild changed its own binaries and preserved both
+opposite-profile hashes. All four final binaries matched their respective
+post-rebuild SHA-256 records. Android APK and Pixel 8 checks are paused.
+
+*** 2026-12-18 NNG native cleanup and repeat installation
+
+All 14 operations in =native-clean-rebuild.log= passed in a disposable
+root. Each clean removed the selected build and staging trees. Installed
+snapshots stayed unchanged through clean, build and rebuild. All ten
+opposite-profile checks passed. Two consecutive installs per profile
+produced identical snapshots. Fresh inventories matched both final
+snapshots and ownership records. Both stages retained completion receipts,
+their archives matched installed =libnng.a= byte for byte and neither
+prefix contained a pending transaction. This check covered NNG only.
+
+*** 2026-12-18 Practice Desktop asset manifest (Stage 4.8)
+
+The original WebView log failed before Debug readiness. Release did not
+run. All six prior output hashes still matched. The backend checked only
+=public/assets/= while the Debug HTML and initializer referenced =wasm/=.
+The approved fix is in the Practice worktree. Packaging records schema 1
+in =backend/public-manifest.json=. The managed server validates the
+inventory and hashes the three entry points before touching the database.
+The launcher reports asset errors. Ordinary Web mode remains independent.
+
+- 18 packaging tests passed, including archive replacement rollback.
+- A focused Rust harness reused locked libraries and real resource copies
+  (12 Debug files and 3 Release files). Both inventories passed. The
+  preparation path rejected 12 injected failures per profile before
+  database creation. Five focused Rust tests passed per profile, including
+  the launcher protocol. These checks did not start a full backend or GUI.
+- Scoped Clippy, cargo fmt, Ruff, ShellCheck, Bash syntax and four
+  build/test previews passed. No dependency or lockfile changes.
+- Pending operator evidence: fresh dual builds, extracted archive and
+  backend lifecycle checks, both WebView runs and sibling output hashes.
+  Use =tests/desktop_delivery.sh= in Practice. The old bundles lack the
+  required manifest and must not be reused for these checks.
+
+*** 2026-12-18 Practice authentication and client readiness (Stage 4.8)
+
+The manifest build passed both profiles, including 17 backend checks
+per profile and 79 hash records. Release WebView passed. Debug twice
+navigated to the login form with a query and timed out. The first trace
+contained test credentials. The traces do not distinguish delayed client
+startup from a runtime failure. Do not redistribute the original logs.
+
+The Practice worktree now gates authentication on client mount, omits
+native credential names, sets POST and provides a static reload prompt.
+WebView checks populated FormData and waits for interaction, logging
+bounded state instead of page contents or raw navigation URLs.
+
+- 18 packaging and 18 backend tests passed using a focused Debug server
+  linked with cached dependencies and a copy of the prior public assets.
+  The new check inspects the actual SSR login response with no JavaScript.
+- WASM and WebView sources passed focused compilation using existing
+  dependency sets. Formatting, Ruff, shell checks and four previews passed.
+- Browser keyboard, autofill and blocked-runtime scenarios require manual
+  confirmation.
+
+*** 2026-12-18 Practice Desktop WebKit controls (Stage 4.8, D2)
+
+Practice worktree at =9985aa4=, Forge at =7ff7a37=. The operator ran
+=tests/desktop_delivery.sh= on Wayland. Both authentication builds and
+18 backend checks per profile passed. All 79 hashes matched. Release
+passed 3/3 with the pre-D2 runner. Debug stopped in the second window.
+Evidence in =practice-auth.b9operCG= includes =build.log=, =webview.log=
+and two =wasm-trace.x0oDR7Qa/webview-debug-wasm*.log= files.
+
+Six instrumented Debug attempts with distinct data directories received
+HTTP 200 for the first WASM. The second fetch failed before response
+headers in 203–207 ms. The added network process disappeared from samples.
+The cause of its exit and any cache involvement remain unconfirmed.
+Investigate WebKit web process faults near teardown separately.
+
+The D2 test harness uses four fresh temporary setups per round. Both
+dependency sets passed focused Clippy checks and the Debug runner linked.
+A headless simulation propagated one injected child failure and continued
+through 12 cases. It exercised process and cache selection only.
+
+Operator evidence in =d2.1iyyU0cV/batch.bh5v2yoK/webview-debug-d2.log=
+shows 12/12 first clients ready. Baseline and shared each failed 3/3 in
+the second client. Ephemeral and separate each passed 3/3 session checks
+then failed 3/3 when the original client reloaded after backend restart.
+All 15 distinct cached WASM files matched the Debug asset by SHA256.
+Reuse of an existing cache is implicated. WebKit's internal failure
+mechanism is unresolved. All 79 delivery hash records passed.
+
+*** 2026-12-18 Practice WASM Fetch controls (Stage 4.8)
+
+The private =nostore.Ip9TVM57= runner derives from the verified D2 sources
+and uses the unchanged Debug bundle. It overrides only same-origin WASM
+Fetch requests in the treatment windows. Compare the default control,
+cold no-store, warm no-store and a second process sharing the warm cache
+in three serial rounds. Verify matching WASM files before the second
+client, before restart and after exit. A missing warm entry invalidates
+the comparison. Report the control's failure reproduction separately.
+
+Focused Clippy passed with both profiles' cached dependencies. The Debug
+runner linked. Twelve simulated Fetch policy checks, a 12-case headless
+script simulation and negative cache checks passed.
+
+The operator ran =nostore.Ip9TVM57/run-debug.sh= twice on Wayland with
+the unchanged Debug bundle at Practice worktree =9985aa4=. See
+=webview-debug-nostore.log= in =batch.OK0jzeRj= and =batch.BN3YvuVW=
+under that runner directory. Each batch completed all 12 cases.
+
+| Client setup | Combined result | Cache and session evidence |
+|--------------+-----------------+----------------------------|
+| Default control | 6/6 reproduced | Second WASM fetch failed with TypeError after priming |
+| Cold no-store | 6/6 passed | No matching WASM file at any checkpoint |
+| Warm no-store | 6/6 passed | Existing WASM snapshots unchanged |
+| Warm no-store, second process | 6/6 passed | Shared cache snapshots unchanged |
+
+All 42 instrumented no-store fetches returned HTTP 200 and reached
+interactive readiness. Each of the 18 treatment scenarios verified
+isolated accounts and session history after same-origin backend restart.
+The 18 distinct cached WASM bodies across controls and warm cases matched
+the bundle by SHA256. Both batches and the subsequent recheck passed all
+79 delivery hashes. The runner and diagnostic sources matched their hashes.
+
+The default WASM cache reuse path triggers the observed failure on this
+host. The internal WebKit failure mechanism remains unknown. This result
+establishes the effect of a client Fetch override only. Production response
+headers and existing-cache upgrades require tests without the override.
+Kernel logs still show SkiaGPUWorker faults near teardown in both batches,
+including passing cases. Track exit stability separately.
+
+*** 2026-12-18 Practice product changes (Stage 4.8)
+
+Practice worktree at =9985aa4=, Forge at =7ff7a37=. The Debug desktop
+packager versions the staged module tree and revalidates its inventory.
+The managed router sends no-store for Debug inventory files and HTML,
+preserving Release hashed assets and the standalone router. The launcher
+waits for client mount with legacy remote support. It tracks stale probes,
+startup failures and process termination. A manual reload can reuse a live
+backend. Existing profiles and cookies remain persistent.
+
+Focused checks in =practice-auth.b9operCG/product.AMF0VZ8j= reused cached
+dependencies and copies of prior Web assets. Per configuration, the server
+passed 33 unit tests, the shell passed three readiness tests, and the
+restaged backend passed 19 lifecycle and HTTP tests including MIME,
+cache headers, partial reads and unmanaged serving. Both WebView runners
+linked and listed the ignored test. Packaging and control tests passed
+27/27. The loopback failure fixture and process sampler passed headless
+smoke checks. Focused Clippy, formatting, Ruff, ShellCheck, four previews
+and the prior 79 hashes passed. No new product build or real display run
+is credited by these checks.
+
+*** 2026-12-19 Practice Desktop WebView acceptance (Stage 4.8)
+
+Operator runs at Practice worktree =9985aa4=, evidence under
+=p4-desktop.0vyqua8j=. The Dec 18 =build.log= records both deliveries
+and 19/19 backend checks per profile. The Dec 19 =webview.log= and
+=webview-mrlemezp/= record 15/15 Wayland cases with the normal Fetch policy.
+
+- Debug and Release each passed three same-process and three independent
+  client runs. All six child clients used the shared temporary cache.
+- Debug also passed three upgrades. Each verified the previous WASM in
+  the cache before switching bundles on the same origin and profile.
+- All 15 verified account isolation and session history after backend
+  restart. The log recorded 45 completed authentications and no WASM
+  load failures or unexpected navigation blocks.
+- An independent recheck matched all 53 Debug and 26 Release hashes.
+  These functional results do not establish launcher recovery or GPU exit
+  stability.
+
+*** 2026-12-19 Practice Desktop launcher recovery (Stage 4.8)
+
+Practice worktree =9985aa4= with the Reload translation mapping fixed.
+Operator logs under =p4-reload.aR4UDzr8= record the following checks.
+
+- =incremental.pc0DtIV5.log= records 4/4 Chinese and English control tests
+  and launcher-only builds with 15 jobs. Both extracted archives matched
+  their staging trees. The backend and Web files matched the original
+  =p4-desktop.0vyqua8j= deliveries in each profile.
+- =recovery.log= from =tests/desktop_delivery.sh recovery= passed in Debug
+  and Release. Both real launchers used an English recovery page and a
+  disposable loopback server. AT-SPI found a visible, enabled Reload button
+  after missing WASM and again after the initialization timeout. Two clicks
+  reached Pending and then Mounted. The three requests used one server PID
+  per profile. Quit returned zero and the listener closed within the
+  harness deadlines.
+- Independent SHA-256 checks matched all 54 Debug and 27 Release entries
+  and the original 53 Debug and 26 Release entries. Both runs logged Mesa
+  EGL warnings. Debug also logged libsoup HSTS database lock and missing
+  table warnings. GPU exit stability remains a separate gate.
+
+*** 2026-12-19 Practice Desktop GPU controls (Stage 4.8)
+:PROPERTIES:
+:CUSTOM_ID: practice-gpu-evidence
+:END:
+
+Practice =9985aa4= worktree, Wayland, WebKitGTK 2.52.6. The independent
+WebView test in =p4-desktop.0vyqua8j= used =tests/desktop_delivery.sh gpu=
+with =GPU_RUNS=1= and then =GPU_RUNS=3=. See =gpu.log=, =gpu-5ja_rm_y/=,
+=gpu.MsT15Qaz.log= and =gpu-pql27qr5/=. All 32 functional cases passed.
+The exit gate passed 5/8 and 14/24 respectively. Across both profiles
+and batches, default passed 0/8, explicit teardown 3/8, software 8/8
+and software with teardown 8/8. The kernel recorded 22 matched
+SkiaGPUWorker faults in NVIDIA EGL 580.196.07. No unattributed faults or
+surviving sampled Web processes were reported. All 79 hashes matched.
+These runs did not exercise the production launcher.
+
+Plan D is approved for Stage 4.8 subject to launcher baseline evidence.
+Review those results before implementing a common pre-navigation policy,
+persistent system/software selection and a one-launch software override.
+Keep profile and session isolation, distinct IPC permissions and owned
+backend cleanup. Repeat real launcher and independent controls before
+deciding the shipping default.
+
+The =launcher-gpu= harness is ready. The three focused Practice pytest
+suites (launcher GPU, Desktop build and WebView) passed 38/38, and Node
+passed all four recovery controls. Ruff, ShellCheck and shell syntax
+checks passed. A replay of two previously matched kernel records reported
+both fault TIDs and the EGL library. Both launcher help commands worked,
+81 hashes matched and a headless preflight resolved all 30 planned cases.
+No display cases ran during that preflight.
+
+*** 2026-12-19 Practice launcher baseline and rendering policy (Stage 4.8)
+
+Practice =9985aa4= worktree. The operator ran the original launcher on
+Wayland. All 30 case logs under =p4-reload.aR4UDzr8/launcher-gpu-meqt4tkz/=
+matched =launcher-gpu.log=. Release passed 15/15. Debug passed settings
+and recovery (6/6). Its local, reconnect and remote cases (0/9) timed out
+waiting for the English login link before normal Quit. The harness
+terminated these cases. Do not credit normal exit or backend cleanup for
+them. Six Release local/reconnect cases reaped the backend, all three
+reconnects replaced it, and all three remote services outlived the shell.
+Both profiles passed three recovery sequences each.
+
+No matched or unattributed SkiaGPUWorker faults appeared in the baseline
+window. None of 108 sampled Web processes survived the observation period.
+All 54 Debug and 27 Release hash entries matched. This does not reproduce
+the independent runner's EGL faults in the launcher.
+
+The original test inferred readiness from a missing Reload link. CSS hides
+that fallback for the first 15 seconds, including during hydration. The
+test now waits for the native Open in browser action to reflect the
+existing client readiness probe before switching languages. The nine
+Debug failures require a real-display retest to confirm the diagnosis.
+
+Plan D now selects system defaults or verified software rendering before
+the first navigation of every view. The saved preference takes effect on
+the next launch. A process-only override leaves settings intact. No
+driver blacklist, forced default or teardown delay was introduced.
+Focused checks passed 9 Debug Rust unit tests, 46 Python cases, 6 Node
+cases, rustfmt, Ruff, ShellCheck, CLI help and invalid arguments. The
+Debug WebView runner compiled without launching. A headless check planned
+30 system and 60 software cases. Real rendering, timings and the updated
+Release delivery remain unverified.
+
+*** 2026-12-19 Practice Plan D acceptance and exit analysis (Stage 4.8)
+:PROPERTIES:
+:CUSTOM_ID: practice-plan-d
+:END:
+
+Practice =9985aa4= worktree, Wayland, =p4-render.0ILu4fvJ/accept.sh=
+steps =build= and =verify=. Evidence under =delivery/=. Both deliveries
+passed 19 backend checks each. Rechecks matched 53 Debug and 26 Release
+hashes and the earlier delivery snapshots. The complete display run
+finished 133/145. The independent GPU gate remains open.
+
+- =launcher-gpu.log= passed 30/30 system cases, with 114 views reporting
+  Always on this host. =launcher-gpu.rOEj4WpK.log= passed 60/60 software
+  cases including the one-launch override, with 220 views reporting Never.
+  All 90 reached normal Quit. Neither journal window had SkiaGPUWorker
+  faults. No sampled Web processes survived (114 and 145 observations).
+  All 42 local shutdowns closed the port and reaped the owned server,
+  16 reconnects replaced it, 16 remote fixtures survived shell exit
+  and 16 recovery cases reloaded on the same backend. The former Debug
+  language-switch failures did not recur with native readiness gating.
+- Local median readiness in seconds (system / software) was 1.618 / 1.513
+  for Debug and 0.879 / 0.680 for Release. Two language switches took
+  83 / 112 ms and 76 / 110 ms respectively. These small serial samples
+  do not establish a general performance advantage. Retain system defaults
+  and the software compatibility option. The evidence does not justify
+  forced software rendering, a driver blacklist or an exit delay.
+- =webview.log= passed 15 functional cases including three upgrades.
+  The kernel recorded 24 further SkiaGPUWorker faults in NVIDIA EGL during
+  this interval. This batch collected no thread IDs, so these events are
+  time-correlated only and are excluded from the attributed counts below.
+- =gpu.log= and =gpu-9i95c15w/= passed 39/40 functional tests and 28/40
+  combined checks. The 22 matched fault TIDs all occurred in
+  =libnvidia-eglcore.so.580.196.07=. No unattributed faults occurred in
+  the monitored controls. Release default run 4 had one Web process at
+  the two-second check. It disappeared on recheck.
+
+| Independent control | Debug passed | Release passed | Matched faults Debug / Release |
+|---------------------+--------------+----------------+--------------------------------|
+| Default             | 0/5          | 0/5            | 10 / 11                        |
+| Software            | 5/5          | 5/5            | 0 / 0                          |
+| Explicit teardown   | 4/5          | 4/5            | 1 / 0                          |
+| Both                | 5/5          | 5/5            | 0 / 0                          |
+
+All default runs and Debug teardown run 5 passed the functional sequence
+but faulted near view replacement or shutdown. The harness reuses a
+WebContext across a backend restart and exercises a second client.
+The real launcher uses different view lifetimes. The evidence does not
+isolate a specific library defect or prove the launcher immune.
+
+Release teardown run 4 timed out waiting for the saved result before the
+second client, backend restart or explicit teardown. It had no matched
+fault. The disposable database passed an immutable read-only quick check
+and contained one issued practice and no completed typing session.
+The capture cannot distinguish incomplete input from submission failure.
+
+*** 2026-12-19 Phase 4 final workspace recheck
+
+All ten Git revisions matched the recorded baseline. In the working trees
+Forge =python3 -B -m unittest discover -s tests= passed 227 tests including
+the runtime dependency cycle and adapter checks. The CMake consumer suite
+passed 4/4 and Trader's Python build suite passed 30/30. With a disposable
+install root, both default profiles in all ten repositories and both
+Practice Desktop previews passed (22/22). Android-specific previews were
+omitted. In both native roots all four prefixes had five matching owners,
+consistent dependency IDs, 5,154 paths each with the expected file types,
+modes or link targets, and no pending transaction. No full native payload
+rehash was performed in this metadata recheck.
+
+Ruff import checks passed on 58 changed Python files. Forge's configured
+check reported 61 findings versus 71 at HEAD with no additional diagnostic
+by file, rule and message. The other changed Python sets passed. All
+unstaged Git whitespace checks passed. The staged Forge unified diff
+=builder/abseil/grpc-source.patch= has four space-only context lines
+flagged by Git. The patch and staging area were left intact.
+
+*** 2026-12-19 Release teardown retry and native checks (Stage 4.8)
+:PROPERTIES:
+:CUSTOM_ID: practice-gpu-retry
+:END:
+
+The operator reused the Practice Plan D Release runner in
+=p4-render.0ILu4fvJ/delivery/=. The summary in
+=release-drain-retry.EmCkbUN5/retry.log= matched all ten client logs.
+Each run reached the saved result, history check, isolated second session
+and restart verification. Median test time was 6.67 s. The earlier save
+timeout did not recur. Its original cause remains undetermined.
+
+The combined gate passed 5/10. Runs 1, 5, 6, 9 and 10 each had one
+thread-matched SkiaGPUWorker segfault in NVIDIA EGL 580.196.07, confirmed
+against the kernel journal 0.94 to 1.14 seconds before final client output.
+No unattributed faults or surviving sampled Web processes were reported
+across 30 observations. Explicit teardown alone remains insufficient.
+Retain system defaults and the software option for the launcher. All
+79 current hashes and the earlier delivery checks passed again.
+
+Forge reran 26 focused publication, process recovery, Trader preparation
+and architecture tests successfully. All 11 retained before/after snapshot
+pairs matched. Each of the four prefixes matched its profile's complete
+5,900-path reference in names, types, modes and link targets. Across
+seven zpp and Vault manifests per prefix, 147 regular files per prefix
+were compared to the same-profile reference. Six cross-root binary hashes
+differed. All 12 installed zpp archives matched their respective local
+build outputs byte for byte. Each installed Vault library matched its
+own build ID and dropped the build RUNPATH as configured. No references
+to the sibling root or opposite prefix were found in those libraries.
+This is an isolation check, not a reproducible-build claim.
+
+*** 2026-12-20 Four-prefix integrity and final regression (Stage 4.8)
+
+Forge =v1.31.0= at =7ff7a37= with the Phase 4 worktree. The operator ran
+=bash ~/p4-verify.tjtj9cdu/verify.sh --resume=. The retained evidence in
+=p4-integrity.13MDwoCD/verify.log= and four JSON snapshots passed with
+exit 0. The run reused two digest-checked captures from
+=p4-integrity.d5jZ00rf= for =forge-p4.bT8WeNN3= after checking for
+changes, and freshly scanned both profiles of =forge-p4-reverse.tsZZNuSb=.
+
+The first comparison used the pre-zpp mode of =include= for Debug.
+A CMake directory installation reproduced the change from 0775 to 0755.
+For the two pre-zpp baselines the verifier required that exact transition
+and checked 175 additions against install manifests, completed same-profile
+references and local build outputs, including Vault after RPATH removal.
+The original captures and installations were preserved.
+
+Independent review matched all four snapshot SHA-256 digests to the log.
+Each prefix matched 5,900 entries including file hashes, permissions and
+symlink targets. All 5,154 managed paths per prefix matched ownership.
+All 20 staging receipts matched build, artifact and dependency identities.
+No unfinished transaction or subsequent prefix change was observed.
+For each installation order all five targets had distinct Release and
+Debug artifact IDs. Forge =python3 -B -m unittest discover -s tests=
+passed 227/227 including the import cycle and process recovery checks.
+
+*** 2026-12-21 Installed command selection (Stages 4.7 and 4.8)
+
+Forge =7ff7a37= worktree, zsa and zeta_vault working trees. On this host
+both installed Vault 1.4.0 profiles matched their 13 manifest paths each.
+The operator authorized retirement of the flat Vault 1.3.2 installation.
+All 13 old files and links were moved to the private local backup
+=vault-legacy-1.3.2-h_aumatu= and verified against its digest and link
+manifest. No automatic migration was added. Other legacy packages and
+live vault data were untouched.
+
+The zsa shell entrypoint promotes installed Release commands and excludes
+Debug from the selected root's PATH entries. Explicit Debug tests need
+separate data and socket arguments. Optional NVM loading now tolerates
+absent files under =set -e=. In zsa, =python3 -B -m unittest
+tests.util.test_env_layout tests.util.test_env_aliases= passed 8/8.
+Bash syntax, ShellCheck and focused Ruff checks passed. A fresh interactive
+Bash selected both Release commands. Repeated sourcing under =set -e=
+left one Release entry. Both profiles passed server and CLI help checks
+and resolved the matching client library with the sibling library path
+injected. No service startup, authentication or live data test was run.
+
+*** 2026-12-26 to 27 Review fixes (Stages 4.2 to 4.5)
+
+Uncommitted Forge worktree on =7ff7a37=, Asia/Shanghai. The eight reported
+failures reproduced before the fixes. Earlier installation, benchmark and
+application results retain their original scope. No new delivery is assigned.
+
+- Forge ran =python3 -B -m unittest discover -s tests= with 239 passes.
+  Temporary fixtures covered process exits, repeated recovery, index loss
+  or substitution, modes, draft ownership, prefix locks, destination links,
+  ELF version links and RPATH, CMake imports and partial target builds.
+  =git diff --check= passed. Ruff import checks passed on 24 Python files.
+  The default Ruff checks had the same 31 findings as the original index.
+  The staged Abseil patch retains four pre-existing whitespace diagnostics.
+- On Dec 27, both =PREVIEW=1= runs of =phase4.sh deps= passed the doctor
+  and build/install previews. The script passed Bash syntax and ShellCheck.
+  All 22 =build --dry-run= requests passed across the ten checkouts,
+  including both Practice Desktop profiles. The temporary install root
+  remained empty. The subsequent real runs are recorded below.
+- In Release and Debug, a read-only bubblewrap overlay supplied the updated
+  =ForgePackages.cmake= over the installed helper. CMake configured the
+  native and Abseil/gRPC probes, zpp, Vault and an export consumer in
+  temporary trees. Ninja selected libfmt.a and libfmtd.a respectively.
+  Both configurations rejected a late conflicting fmt import.
+- Both profiles passed =tests/manual/native_delivery/rust_smoke.py=.
+  Trader's existing nng-sys build script selected the matching include
+  and lib paths and static NNG. An offline Cargo fixture returned 1, 2,
+  then 3 after a root change and an in-place library update. Both stale
+  runs were rejected before rebuilding in each profile.
+- Application integration checks passed 4 tests with
+  =python3 -B tests/manual/cmake_consumers.py= and 30 tests with
+  =python3 -B -m unittest discover -s tests/python -p 'test_zbuild*.py'=
+  in Trader. No full application build, service or UI test was run.
+  Only summaries are retained. Application startup and GPU exit evidence
+  remain separate from Forge package validation.
+
+*** 2026-12-27 Forge publication recheck (Stages 4.2, 4.3, 4.5 and 4.8)
+
+On the uncommitted =7ff7a37= worktree, the operator ran
+=tests/manual/native_delivery/phase4.sh= for =deps=, =grpc= and =native=
+in each profile. Release then Debug and Debug then Release used separate
+temporary roots. All 12 runs exited successfully and all 12 opposite-profile
+snapshot pairs matched. Local logs and snapshots are under
+=~/forge-p4.aOfDZ61D/= and =~/forge-p4-reverse.f8gNgJnz/= respectively.
+
+- Checked 20/20 staged artifact IDs, build IDs and prerequisite records
+  against the published owners. Recomputed file identities for 5,154 paths
+  per prefix (20,616 checks). No mismatch or pending transaction remained.
+- Both same-profile comparisons found 11 pkg-config and four CMake files
+  differing only by installation prefix. The HPX version archive differed
+  only by its embedded compilation time, changing the HPX artifact ID.
+  All other artifact IDs matched. No byte-for-byte reproducibility claim.
+- Replayed all 12 Abseil probes, 20 CTest consumers and four Rust smoke
+  binaries successfully. The 48 verbose compiler and linker commands checked
+  in the native logs contained no opposite profile, other root or Forge
+  staging path. These probes cover Forge delivery only.
+
+*** 2026-12-27 Release-first zpp and Vault checks (Stage 4.4)
+
+On the first root, the operator ran =zbuild.py install= for zpp, zpp_nng,
+zpp_folly and zpp_hpx, followed by zeta_vault_cpp and zeta_vault_ctl,
+then Vault =zbuild.py test= with 15 jobs in isolated build directories.
+Release preceded Debug. Evidence is in =~/forge-p4.aOfDZ61D/= under
+=zpp-<profile>.log=, =vault-<profile>.log= and =vault-test-<profile>.log=.
+
+- Each profile passed 24 unit, 14 integration and two help tests. CTest
+  took 33.32 seconds in Release and 83.77 seconds in Debug.
+- Each prefix matched all 5,154 Forge file identities. The 137 zpp and
+  12 Vault manifest entries per prefix resolved inside that prefix without
+  overlapping Forge ownership. No extra files or pending journals remained.
+  The Release index matched its earlier snapshot. Separate pre-install
+  component snapshots were unavailable, so component checks used manifests
+  and runtime probes.
+- Temporary external C and C++20 consumers configured, linked and ran in
+  both profiles. Each CLI loaded its adjacent Vault library with the loader
+  path empty and with the opposite library directory injected. These checks
+  used CLI help and required no live service.
+
+*** 2026-12-27 Reverse zpp Debug installation review (Stage 4.4)
+
+Both =zpp-debug.log= files ended with status 0. Each prefix contained the
+same 137 manifest paths across the four zpp components. Installed CMake
+exports matched byte for byte. The Folly and NNG wrapper archives had
+different digests. The reverse Debug baseline and current Forge ownership
+records matched the installed files. The reverse Release prefix contained
+only Forge packages. No pre-zpp snapshot of that Release prefix was retained.
+
+In both roots, an external Debug consumer configured successfully with
+=forge_find_package= for all four components. Generated link commands used
+the matching Debug archives for zpp, NNG, Folly and HPX, the selected Conan
+cache libraries and system OpenMPI. Direct =find_package(zpp CONFIG REQUIRED)=
+followed by =find_package(zpp_nng CONFIG REQUIRED)= failed in both roots
+with =Pre-existing zpp::zpp conflicts=. The probe did not build or run.
+
+*** 2026-12-27 Same-prefix import fix (Stage 4.4)
+
+The direct zpp import skipped the provider registration in =forge_find_package=.
+The updated =forge_check_import= records the origin after path validation.
+The regression reproduced before the fix and all six =test_install_layout=
+cases passed afterward. A temporary read-only bubblewrap mount supplied
+the regenerated =ForgePackages.cmake= over each Debug installation above.
+Direct core-first and Forge lookups each configured, linked and ran a
+C++20 NNG version probe with all four zpp targets in both roots. Both
+rejected a foreign zpp_nng prefix and a Release request against Debug.
+The original installations still contain the previous helper.
+
+*** 2026-12-27 Debug helper publication (Stage 4.4 prerequisite)
+
+=phase4.sh native debug= exited 0 in =~/forge-p4-import.8hI6fXci/=
+with the Abseil probe, 5/5 CTest consumers and Rust smoke passing.
+The published helper matched =package_helper= output byte for byte.
+All 5,154 owned file records matched the Debug prefix. No pending journal
+remained. Release was absent in both snapshots. Debug zpp doctor and
+install preview passed for all four components.
+
+The same root's =zpp-debug.log= recorded status 0. All 137 component
+paths resolved inside Debug and all 5,154 Forge identities matched.
+Release remained absent at review. With the installed helper, direct
+core-first and Forge consumers linked all four targets and ran the NNG
+version probe. A foreign zpp_nng root and a Release request were rejected.
+Vault Debug doctor and install preview passed.
+
+The same root's =vault-debug.log= recorded status 0. All 12 Vault and
+137 zpp paths resolved inside Debug without overlapping the 5,154 verified
+Forge files. External C and C++20 clients linked and ran. CLI help passed
+and the loader resolved the adjacent Debug library with an empty loader
+path and with the first root's Release library directory injected.
+Release was absent at review. The Debug test preview passed.
+
+=vault-test-debug.log= and the CTest record show 24 unit, 14 integration
+and two help tests passed. CTest took 86.47 seconds and =zbuild.py test=
+exited 0 after 91.886 seconds. The CMake cache, Ninja file and compilation
+database referenced the current Debug prefix with no other root, Release
+prefix or staging path. The Forge native Release preview passed.
+
+In the same root, =phase4.sh native release= exited 0. The Abseil probe,
+five CTest consumers and Rust smoke passed. All 5,154 Release file
+identities matched the ownership records. The published Release helper
+matched the generated helper byte for byte. The two 5,900-entry Debug
+snapshots were byte-identical. Twelve probe compiler and linker commands
+showed no other root, Debug prefix or staging path. Release zpp doctor
+and the four-component install preview passed.
+
+In the same root, =zpp-release.log= recorded status 0. All 137 component
+paths and 5,154 Forge identities passed verification. The Debug snapshots
+before and after zpp installation matched the Forge Release snapshot.
+Direct core-first and Forge consumers linked all four targets and ran the
+NNG version probe using the installed Release helper. A foreign Release
+zpp_nng prefix and a Debug request against Release were rejected.
+Release Vault doctor and the install preview passed.
+
+In the same root, =vault-release.log= recorded status 0. All 12 Vault
+paths, 137 zpp paths and 5,154 Forge identities passed verification.
+The Debug snapshots before and after the install were byte-identical.
+External C and C++20 consumers configured, linked and ran. CLI help passed
+with both an empty loader path and the same root's Debug library directory
+injected. Both resolved the adjacent Release library. The Release Vault
+test preview passed.
+
+The Release CTest record confirms 24 unit, 14 integration and two help
+tests passed. The checked run exited 0 after 47.057 seconds, with 38.88
+seconds in CTest. The combined tee log contains overlapping output from
+two successful invocations. The final CTest record supplies the case
+count. Both prefixes passed the 5,154 Forge file identity checks and the
+137 zpp and 12 Vault manifest path checks per profile. The live Debug
+snapshot matched the snapshot after the Release Vault installation.
+The Release CMake cache, Ninja file and compilation database referenced
+the current Release prefix with no other root, Debug prefix or staging path.
+
+*** 2026-12-27 Stage 4.8 GPU exit handoff
+
+[[file:../../zeta_practice/doc/en/phase3_gpu_exit.org][Practice Phase 3]] takes over the independent GPU exit checks, including
+the [[#practice-gpu-evidence][December controls]] and [[#practice-gpu-retry][Release retry]]. Earlier gate descriptions record
+the scope at the time. Forge Phase 4 can proceed independently of that
+investigation. Forge still requires both profiles to build, package,
+resolve matching dependencies and start, and must address regressions
+introduced by its tooling or dependency selection.
+
+*** 2026-12-27 Android host acceptance (Stage 4.8)
+
+Forge =7ff7a37= and zeta_cat =8008446= working trees, JDK 17, API 36,
+Build Tools 36.0.0, NDK 28.2.13676358 and Gradle 9.3.1. Both profiles
+passed doctor. The initial Release test lacked =:app:testReleaseUnitTest=.
+The Cat app explicitly enabled Release host tests. The isolated copy's
+=app/build.gradle.kts= matched the corrected working tree.
+
+The operator reran =zbuild.py= build, test, clean and rebuild for Android
+in both profiles. All eight steps passed. The per-step SHA-256 inventories
+of the opposite APK directory matched before and after every step. The
+original checkout APKs also matched their initial hashes. Both rebuilt
+APKs verified with v2 signatures and contained arm64-v8a and x86_64.
+Only Debug was marked debuggable.
+
+=~/forge-p4-android.JorG58yV/acceptance-retry.log= records 17 tests per
+profile with zero failures, errors or skips. The harness counted JUnit
+XML before cleanup removed it. Both Gradle task logs and all eight pairs
+of inventories were retained. Pixel 8 device testing remains paused.
+
+*** 2026-12-27 Final Release-first installation and cross-check
+
+The operator ran =accept.sh= under =~/forge-p4-final.BC84t1cC/= with
+Forge =7ff7a37=, zpp =54043e9= and Vault =cb5bdb5= working trees.
+=acceptance.log= ends with =PASS Release -> Debug= and exit 0. All eight
+opposite-profile snapshot pairs matched. The Release inventory after
+Debug matched its original 5,900 entries byte for byte. Both live
+inventories matched their completion snapshots.
+
+Direct core-first and Forge CMake consumers linked the matching zpp,
+NNG, Folly, HPX and Vault libraries. The C and C++ clients and CLI checks
+passed for each profile and again for Release after Debug installation.
+
+Cross-checking this root and the Debug-first =~/forge-p4-import.8hI6fXci/=
+confirmed the current generated Forge helper in all four prefixes. Each
+passed 5/5 Forge consumers and 40/40 Vault cases. Each live inventory
+matched 5,154 Forge file identities and contained the 137 zpp and 12 Vault
+manifest paths without overlap or unexpected payloads.
+
+** Phase 4 follow-ups
+:PROPERTIES:
+:CUSTOM_ID: phase-4-follow-ups
+:END:
+
+On 2026-12-27 the operator lowered the priority of two environment-dependent
+tests. Both are deferred and unverified. Neither blocks its owning stage,
+dependent stages or Phase 4 acceptance. Record the revision, environment,
+logs and outcome here when each test runs.
+
+- 4.2 / Forge. Once a disposable VM with a dedicated ext4 disk is available,
+  interrupt power during publication, restart and recover twice. Verify
+  the durable generation, ownership, unrelated files and opposite profile
+  against the [[file:en/phase4_profile_isolation.org::#stage-4-2][recovery criteria]].
+- 4.7 / Forge and callers. The 13 Debian preparation tests and eight zsa
+  environment tests passed. Once a disposable host is available, repeat
+  =common/prepare_debian.py --project zeta_trader= for Release and Debug.
+  Verify doctor and fresh configuration, comparing the opposite prefix
+  before and after each run against the [[file:en/phase4_profile_isolation.org::#stage-4-7][preparation criteria]].
+
+** Phase 4 handoff
+
+Coordinate the matching zpp, Vault, Agent, zgent, Trader, zsa, Cat and
+Practice revisions before switching the shared workspace. Preserve the
+verified installations, bundles and older installations. Retain the
+opposite-profile snapshot checks for subsequent installs. Pixel 8 device
+checks remain paused at the operator's request.

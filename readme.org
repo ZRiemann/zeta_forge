@@ -32,6 +32,7 @@ previously built targets of the same profile. See [[file:BUILD.org][the build co
 - [[file:VERSION][VERSION]] records the current project version.
 - [[file:doc/project_progress.org][Project progress and agent handoff]] tracks native delivery and subsequent design proposals.
 - [[file:doc/en/phase3_build_modularity.org][Phase 3 modularity proposal]] | [[file:doc/zh-CN/phase3_build_modularity.org][模块化提案]]
+- [[file:doc/en/phase4_profile_isolation.org][Phase 4 Release and Debug isolation]] | [[file:doc/zh-CN/phase4_profile_isolation.org][Release 与 Debug 隔离方案]]
 - [[file:release_history.org][Release history]] | [[file:doc/zh-CN/release_history.org][发布历史]]
 
 Architecture, integration, Rust, NNG, build and CMake helper guides are listed in

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
 import sys
 import tempfile
@@ -25,7 +27,7 @@ class NativePublishTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.prefix = self.root / "prefix"
+        self.prefix = self.root / "Release"
         self.state = self.prefix / tx.STATE_PATH
 
     def stage(self, target: str, files: dict[str, bytes], profile: str = "release") -> tuple[str, str, Path]:
@@ -44,6 +46,53 @@ class NativePublishTests(unittest.TestCase):
     def install(self, *stages: tuple[str, str, Path]) -> None:
         publish(self.prefix, self.root, stages)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX modes")
+    def test_mode_only_update_changes_executable_and_index(self) -> None:
+        stage = self.stage("nng", {"bin/tool": b"tool"})
+        self.install(stage)
+        path = self.prefix / "bin/tool"
+        (stage[2] / "bin/tool").chmod(0o751)
+        write_json(stage[2] / RECEIPT_NAME, make_receipt(
+            stage[2], "nng", "release", sources=[], conan=None, references=[], dependencies={},
+        ))
+        self.install(stage)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o751)
+        index = tx.ownership_index(self.prefix)
+        self.assertEqual(index["owners"]["release:nng"]["files"]["bin/tool"], tx.file_identity(path))
+        self.install(stage)
+        self.assertEqual(tx.ownership_index(self.prefix), index)
+        self.install(self.stage("nng", {"bin/tool": b"tool"}))
+        self.assertEqual(path.stat().st_mode & 0o777, (stage[2] / "bin/tool").stat().st_mode & 0o777)
+        path.chmod(0o700)
+        with self.assertRaisesRegex(RuntimeError, "conflict"):
+            self.install(stage)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX modes")
+    def test_shared_file_modes_must_agree(self) -> None:
+        first = self.stage("nng", {"bin/tool": b"tool"})
+        self.install(first)
+        other = self.stage("grpc", {"bin/tool": b"tool"})
+        (other[2] / "bin/tool").chmod(0o755)
+        write_json(other[2] / RECEIPT_NAME, make_receipt(
+            other[2], "grpc", "release", sources=[], conan=None, references=[], dependencies={},
+        ))
+        with self.assertRaisesRegex(RuntimeError, "Conflicting native owners"):
+            self.install(other)
+
+    def test_reject_mixed_prefix_and_ownership(self) -> None:
+        stage = self.stage("nng", {"lib/a": b"debug"}, "debug")
+        with self.assertRaisesRegex(RuntimeError, "profile mismatch"):
+            self.install(stage)
+        debug = self.root / "Debug"
+        publish(debug, self.root, (stage,))
+        self.state.mkdir(parents=True)
+        shutil.copy2(debug / tx.STATE_PATH / "owners.json", self.state)
+        with self.assertRaisesRegex(RuntimeError, "owner profile mismatch"):
+            self.install(self.stage("nng", {"lib/a": b"release"}))
+        self.assertFalse((self.prefix / "lib/a").exists())
+        self.assertEqual((debug / "lib/a").read_bytes(), b"debug")
+
     def test_corrupt_state_names_its_own_artifact(self) -> None:
         stage = self.stage("nng", {"lib/a": b"new"})
         receipt = stage[2] / RECEIPT_NAME
@@ -55,7 +104,7 @@ class NativePublishTests(unittest.TestCase):
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "owners.json").write_bytes(b"[]")
         with self.assertRaisesRegex(RuntimeError, r"native ownership index.*owners\.json"):
-            tx.ownership_index(self.state)
+            tx.ownership_index(self.prefix)
         (self.state / "owners.json").unlink()
 
         pending = self.state / "pending"
@@ -77,7 +126,7 @@ class NativePublishTests(unittest.TestCase):
         self.assertFalse((self.state / "owners.json").exists())
         existing.write_bytes(b"new")
         self.install(stage)
-        self.assertIn("release:nng", tx.ownership_index(self.state)["owners"])
+        self.assertIn("release:nng", tx.ownership_index(self.prefix)["owners"])
 
     def test_shared_owner_and_obsolete_tampered_files(self) -> None:
         self.install(
@@ -92,9 +141,9 @@ class NativePublishTests(unittest.TestCase):
         self.assertFalse((self.prefix / "lib/obsolete").exists())
         self.assertEqual((self.prefix / "lib/changed").read_bytes(), b"user")
 
-    def test_profiles_must_agree_on_shared_destination_files(self) -> None:
+    def test_reject_wrong_profile_before_touching_prefix(self) -> None:
         self.install(self.stage("nng", {"lib/a": b"release"}))
-        with self.assertRaisesRegex(RuntimeError, "Conflicting native owners"):
+        with self.assertRaisesRegex(RuntimeError, "profile mismatch"):
             self.install(self.stage("nng", {"lib/a": b"debug"}, "debug"))
 
     def test_relocation_and_unresolved_staging_reference(self) -> None:
@@ -142,12 +191,12 @@ class NativePublishTests(unittest.TestCase):
             with self.subTest(failure_path=failure_path):
                 old = self.stage("nng", {"lib/a": b"old", "lib/b": b"removed"})
                 self.install(old)
-                original_index = tx.ownership_index(self.state)
+                original_index = tx.ownership_index(self.prefix)
                 replacement = self.stage("nng", {"lib/a": b"new", "lib/c": b"added"})
                 replace_entry = tx.replace_entry
                 failed = False
 
-                def fail(source, destination):
+                def fail(source, destination, failure_path=failure_path, replace_entry=replace_entry):
                     nonlocal failed
                     if destination == self.prefix / failure_path and not failed:
                         failed = True
@@ -156,14 +205,148 @@ class NativePublishTests(unittest.TestCase):
                         raise OSError("injected publication failure")
                     replace_entry(source, destination)
 
-                with mock.patch.object(tx, "replace_entry", side_effect=fail):
-                    with self.assertRaisesRegex(OSError, "injected"):
-                        self.install(replacement)
-                self.assertEqual(tx.ownership_index(self.state), original_index)
+                with (
+                    mock.patch.object(tx, "replace_entry", side_effect=fail),
+                    self.assertRaisesRegex(OSError, "injected"),
+                ):
+                    self.install(replacement)
+                self.assertEqual(tx.ownership_index(self.prefix), original_index)
                 self.assertEqual((self.prefix / "lib/a").read_bytes(), b"old")
                 self.assertEqual((self.prefix / "lib/b").read_bytes(), b"removed")
                 self.assertFalse((self.prefix / "lib/c").exists())
                 self.assertFalse((self.state / "pending").exists())
+
+    def test_batch_persists_payload_before_index_and_skips_identical_reinstall(self) -> None:
+        files = {f"include/nng/{n}.h": b"header" for n in range(32)}
+        stage = self.stage("nng", files)
+        events = []
+        sync = tx.sync_directory
+        move = tx.replace_entry
+
+        def track_sync(directory):
+            sync(directory)
+            events.append(directory)
+
+        def track_move(source, destination):
+            move(source, destination)
+            events.append(destination)
+
+        with (
+            mock.patch.object(tx, "sync_directory", side_effect=track_sync),
+            mock.patch.object(tx, "replace_entry", side_effect=track_move),
+            mock.patch.object(tx, "copy_entry", wraps=tx.copy_entry) as copy,
+        ):
+            self.install(stage)
+        self.assertEqual(copy.call_count, len(files))
+        self.assertFalse((stage[2] / "include/nng/0.h").samefile(self.prefix / "include/nng/0.h"))
+        committed = events.index(self.state / "owners.json")
+        leaf = self.prefix / "include/nng"
+        self.assertEqual(events.count(leaf), 1)
+        self.assertLess(events.index(leaf / "0.h"), events.index(leaf))
+        self.assertLess(events.index(leaf), events.index(leaf.parent))
+        self.assertLess(events.index(leaf.parent), committed)
+        self.assertIn(self.state, events[committed + 1:])
+        previous = tx.ownership_index(self.prefix)
+        with (
+            mock.patch.object(tx, "copy_entry", side_effect=AssertionError),
+            mock.patch.object(os, "fsync", side_effect=AssertionError),
+            mock.patch.object(tx, "prepare_transaction", side_effect=AssertionError),
+        ):
+            self.install(stage)
+        self.assertEqual(tx.ownership_index(self.prefix), previous)
+        (leaf / "0.h").write_bytes(b"user")
+        with self.assertRaisesRegex(RuntimeError, "conflict"):
+            self.install(stage)
+
+    def test_receipt_only_change_commits_without_copying_relocated_metadata(self) -> None:
+        stage = self.stage("nng", {"lib/nng.pc": b"prefix=<stage>\n"})
+        self.install(stage)
+        before = tx.ownership_index(self.prefix)
+        receipt = make_receipt(stage[2], "nng", "release", sources=[{"revision": "next"}],
+                               conan=None, references=[], dependencies={})
+        write_json(stage[2] / RECEIPT_NAME, receipt)
+        with mock.patch.object(tx, "copy_entry", side_effect=AssertionError):
+            self.install(stage)
+        after = tx.ownership_index(self.prefix)
+        self.assertNotEqual(before["transaction"], after["transaction"])
+        self.assertEqual(after["owners"]["release:nng"]["source_receipt_digest"], receipt["build_id"])
+        with mock.patch.object(tx, "prepare_transaction", side_effect=AssertionError):
+            self.install(stage)
+
+    def test_sync_failure_during_first_install_and_retry_after_failed_rollback(self) -> None:
+        stage = self.stage("nng", {"include/nested/a": b"new", "lib/data": b"new"})
+        sync = tx.sync_directory
+
+        def fail(directory):
+            if directory in {self.prefix / "lib", self.prefix} and (self.state / "pending").exists():
+                raise OSError(errno.ENOSPC, "disk full")
+            sync(directory)
+
+        with (
+            mock.patch.object(tx, "sync_directory", side_effect=fail),
+            self.assertRaisesRegex(RuntimeError, "Journal retained"),
+        ):
+            self.install(stage)
+        self.assertTrue((self.state / "pending/journal.json").is_file())
+        tx.recover_transaction(self.prefix, self.state)
+        tx.recover_transaction(self.prefix, self.state)
+        self.assertFalse((self.prefix / "include").exists())
+        self.assertFalse((self.prefix / "lib").exists())
+        self.assertFalse((self.state / "owners.json").exists())
+
+    def test_commit_sync_failure_retains_journal_and_detects_unknown_contents(self) -> None:
+        self.install(self.stage("nng", {"lib/a": b"old"}))
+        stage = self.stage("nng", {"lib/a": b"new"})
+        sync = tx.sync_directory
+        pending = self.state / "pending"
+
+        def fail(directory):
+            if directory == self.state and pending.exists() and not (pending / "owners.json").exists():
+                raise OSError(errno.EIO, "commit sync")
+            sync(directory)
+
+        with (
+            mock.patch.object(tx, "sync_directory", side_effect=fail),
+            self.assertRaisesRegex(OSError, "commit sync"),
+        ):
+            self.install(stage)
+        self.assertEqual((pending / "old/lib/a").read_bytes(), b"old")
+        path = self.prefix / "lib/a"
+        self.assertEqual(path.read_bytes(), b"new")
+        path.write_bytes(b"user")
+        with self.assertRaisesRegex(RuntimeError, "destination changed"):
+            tx.recover_transaction(self.prefix, self.state)
+        self.assertEqual(path.read_bytes(), b"user")
+        self.assertTrue((pending / "journal.json").is_file())
+        path.write_bytes(b"new")
+        self.install(stage)
+        self.assertFalse(pending.exists())
+        self.assertEqual(path.read_bytes(), b"new")
+
+    def test_invalid_candidate_and_failed_file_sync_leave_installation_intact(self) -> None:
+        self.install(self.stage("nng", {"lib/a": b"old"}))
+        previous = tx.ownership_index(self.prefix)
+        stage = self.stage("nng", {"lib/a": b"new"})
+        copy = tx.copy_entry
+
+        def damage(source, destination):
+            copy(source, destination)
+            if source.is_relative_to(stage[2]):
+                destination.write_bytes(b"damaged")
+
+        with (
+            mock.patch.object(tx, "copy_entry", side_effect=damage),
+            self.assertRaisesRegex(RuntimeError, "changed during snapshot"),
+        ):
+            self.install(stage)
+        with (
+            mock.patch.object(os, "fsync", side_effect=OSError(errno.ENOSPC, "disk full")),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            self.install(stage)
+        self.assertEqual(tx.ownership_index(self.prefix), previous)
+        self.assertEqual((self.prefix / "lib/a").read_bytes(), b"old")
+        self.assertFalse((self.state / "pending").exists())
 
     def test_recovery_uses_receipt_commit_as_transaction_boundary(self) -> None:
         stage = self.stage("nng", {"lib/a": b"old"})
@@ -175,7 +358,7 @@ class NativePublishTests(unittest.TestCase):
                 candidate.write_bytes(b"new")
                 journal = self.state / "pending"
                 journal.mkdir()
-                index = tx.ownership_index(self.state)
+                index = tx.ownership_index(self.prefix)
                 index["transaction"] = uuid.uuid4().hex
                 index["owners"]["release:nng"]["files"]["lib/a"] = tx.file_identity(candidate)
                 tx.prepare_transaction(
@@ -201,7 +384,7 @@ class NativePublishTests(unittest.TestCase):
             started.set()
             try:
                 self.install(stage)
-            except BaseException as error:
+            except (OSError, RuntimeError) as error:
                 errors.append(error)
             finally:
                 finished.set()

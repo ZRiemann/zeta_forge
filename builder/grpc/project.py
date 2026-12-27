@@ -6,6 +6,7 @@ from pathlib import Path
 
 from zeta_forge.build_ops import destdir_path
 from zeta_forge.cmake_builder import CMakeProjectBuilder
+from zeta_forge.install_layout import DEPS_PATH
 from zeta_forge.native_artifacts import RECEIPT_NAME
 
 DEPENDENCY_LOADER = Path(__file__).resolve().parents[2] / "cmake_util" / "ForgeConanTls.cmake"
@@ -27,11 +28,13 @@ class GrpcBuilder(CMakeProjectBuilder):
 
     @property
     def deps_stage(self) -> Path:
-        return Path(self.repo_config.env["ZETA_DEPS_STAGE"])
+        if self.args.deps_stage is None:
+            raise ValueError("gRPC requires the matching Forge deps stage")
+        return self.args.deps_stage
 
     @property
     def deps_config(self) -> Path:
-        return self.deps_stage / "lib" / "cmake" / "zeta_deps" / self.args.build_type
+        return self.deps_stage / DEPS_PATH
 
     @property
     def missing_source_hint(self) -> str:
@@ -73,16 +76,13 @@ class GrpcBuilder(CMakeProjectBuilder):
             "-DgRPC_BUILD_GRPC_CPP_PLUGIN=ON",
             "-DgRPC_BUILD_GRPCPP_OTEL_PLUGIN=OFF",
             "-DgRPC_DOWNLOAD_ARCHIVES=OFF",
-            "-DgRPC_ABSL_PROVIDER=module",
+            "-DgRPC_ABSL_PROVIDER=package",
             "-DgRPC_PROTOBUF_PROVIDER=module",
             "-DgRPC_CARES_PROVIDER=module",
             "-DgRPC_RE2_PROVIDER=module",
             "-DgRPC_ZLIB_PROVIDER=package",
             "-DgRPC_SSL_PROVIDER=package",
             "-DgRPC_BENCHMARK_PROVIDER=none",
-            "-DABSL_ENABLE_INSTALL=ON",
-            "-DABSL_BUILD_TESTING=OFF",
-            "-DABSL_BUILD_TEST_HELPERS=OFF",
             "-Dprotobuf_INSTALL=ON",
             "-Dprotobuf_BUILD_TESTS=OFF",
             "-Dprotobuf_BUILD_CONFORMANCE=OFF",
@@ -96,26 +96,45 @@ class GrpcBuilder(CMakeProjectBuilder):
         self, components=(), *, prefix: Path | None = None, destdir: Path | None = None
     ) -> None:
         super().install(components, prefix=prefix, destdir=destdir)
-        install_prefix = prefix or self.repo_config.install_prefix
+        install_prefix = prefix or self.install_prefix
         destination = install_prefix if destdir is None else destdir_path(destdir, install_prefix)
         config = destination / "lib" / "cmake" / "grpc" / "gRPCConfig.cmake"
-        upstream = config.read_text(encoding="utf-8")
         profile = self.args.build_type
         # A staged gRPC package can also be consumed before deps and gRPC
         # share an installation prefix. Publication relocates the stage path.
-        preamble = (
-            'set(_forge_tls_consumer "gRPC")\n'
-            f'set(_forge_tls_deps_profile "{profile}")\n'
-            f'set(_forge_tls_deps_dir "${{CMAKE_CURRENT_LIST_DIR}}/../zeta_deps/{profile}")\n'
-            'if(NOT EXISTS "${_forge_tls_deps_dir}/ZLIBConfig.cmake")\n'
-            f'  set(_forge_tls_deps_dir "{self.deps_config.as_posix()}")\n'
-            'endif()\n'
-            'include("${CMAKE_CURRENT_LIST_DIR}/ForgeConanTls.cmake")\n'
-            'unset(_forge_tls_deps_dir)\nunset(_forge_tls_deps_profile)\nunset(_forge_tls_consumer)\n\n'
-        )
         shutil.copyfile(DEPENDENCY_LOADER, config.with_name(DEPENDENCY_LOADER.name))
-        config.write_text(preamble + upstream, encoding="utf-8")
-        for path in (destination / "lib" / "pkgconfig").glob("grpc*.pc"):
+        for consumer, path in (
+            ("gRPC", config),
+            ("Protobuf", config.parent.parent / "protobuf/protobuf-config.cmake"),
+            ("utf8_range", config.parent.parent / "utf8_range/utf8_range-config.cmake"),
+        ):
+            preamble = (
+                f'set(_forge_tls_consumer "{consumer}")\n'
+                f'set(_forge_tls_deps_profile "{profile}")\n'
+                'set(_forge_tls_deps_dir "${CMAKE_CURRENT_LIST_DIR}/../zeta_deps")\n'
+                'if(NOT EXISTS "${_forge_tls_deps_dir}/absl-config.cmake")\n'
+                f'  set(_forge_tls_deps_dir "{self.deps_config.as_posix()}")\n'
+                'endif()\n'
+                'include("${CMAKE_CURRENT_LIST_DIR}/../grpc/ForgeConanTls.cmake")\n'
+                'unset(_forge_tls_deps_dir)\nunset(_forge_tls_deps_profile)\nunset(_forge_tls_consumer)\n'
+            )
+            contents = path.read_text(encoding="utf-8")
+            if consumer == "Protobuf":
+                lookup = "find_package(utf8_range CONFIG)"
+                if contents.count(lookup) != 1:
+                    raise RuntimeError(f"Protobuf dependency lookup changed in {path}")
+                pinned = 'include("${CMAKE_CURRENT_LIST_DIR}/../utf8_range/utf8_range-config.cmake")'
+                contents = contents.replace(lookup, pinned)
+            path.write_text(preamble + contents, encoding="utf-8")
+        # The bundled RE2 installs its archive via CMake, but its .pc file
+        # is normally installed only by the upstream Makefile.
+        pkgconfig = destination / "lib/pkgconfig"
+        template = (self.source_dir / "third_party/re2/re2.pc").read_text(encoding="utf-8")
+        (pkgconfig / "re2.pc").write_text(
+            template.replace("@includedir@", "${pcfiledir}/../../include")
+            .replace("@libdir@", "${pcfiledir}/.."), encoding="utf-8",
+        )
+        for path in pkgconfig.glob("grpc*.pc"):
             contents = path.read_text(encoding="utf-8")
             path.write_text(
                 re.sub(

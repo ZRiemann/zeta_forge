@@ -64,7 +64,8 @@ def parser_for(project: Project) -> argparse.ArgumentParser:
     )
     parser.add_argument("command", choices=(*ACTIONS, *project.extra_actions), nargs="?")
     parser.add_argument("targets", nargs="*", help="deliverable names shown by list")
-    parser.add_argument("--profile", choices=("release", "debug"), default="release")
+    parser.add_argument("--profile", choices=("release", "debug"), default="release",
+                        help="Native packages use ZETA_INSTALL_ROOT/{Release,Debug} (root defaults to ~/.local/zetax)")
     parser.add_argument("--dry-run", action="store_true", help="show the plan without executing it")
     parser.add_argument("-j", "--jobs", type=positive_int, default=max(1, os.cpu_count() or 1))
     if project.add_options:

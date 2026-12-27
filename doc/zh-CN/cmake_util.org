@@ -15,6 +15,11 @@
 =CMAKE_PREFIX_PATH= 消费 =zeta_forge deps= 准备的 package config。
 =find_package/= 下的文件属于历史兼容模块，不由现代公共入口引入。
 
+在同一 profile 安装前缀下，消费者可先调用 =find_package(zpp CONFIG REQUIRED)=，
+再调用 =find_package(zpp_nng CONFIG REQUIRED)=。=forge_check_import= 校验导入库
+路径后记录来源，后续 Forge 查找会拒绝冲突来源。该辅助模块随 =deps= 发布，
+已有安装前缀需重新发布才能使用新版。
+
 * add_run_target 辅助函数
 
 =add_run_target(exe_target [ARGS <args>...])= 创建名为 =run_<exe_target>= 的
@@ -33,7 +38,7 @@ run_targets={"my_app": CMakeRunTarget("native_executable_target")}
 继续以 CMake 的 =add_run_target()= 为唯一来源，原 CMake =run_<target>= 入口保留。
 该入口使用CMake原生工作目录设置和直接参数引用，避免 =cmake -E chdir= 二次解释参数。
 
-helper在配置／生成阶段写入schema-one运行元数据：
+配置和生成阶段会将版本 3 的运行元数据写入
 =<build>/.zeta-run/<configuration>/<native-target>/=。
 实际路径使用 =$<TARGET_FILE:...>=，支持原生输出名／目录和配置差异。独立原始UTF-8
 字段文件保留引号、空格、Unicode、换行及已求值生成器表达式，无需Python解释CMake。
@@ -42,14 +47,16 @@ helper在配置／生成阶段写入schema-one运行元数据：
 单字段最多1MiB；默认参数属于构建元数据，运行环境值不写入记录。
 
 根配置须无条件加载共享helper，确保所有运行目标禁用时配置代次仍更新。
-元数据仅由显式CMake配置／生成更新。修改CMake源码或选项后需重新配置；注册模式
-的 =run= 不配置、不编译、不扫描源码。旧helper生成的构建树需要配置一次，例如：
+配置完成即可查询元数据。项目构建的程序在链接成功后通过 =POST_BUILD= 写入
+=built.json= ，把程序摘要与安装前缀、配置、目标、输出路径及 Forge 归属索引绑定。
+重新配置不会刷新已有构建记录。外部导入的程序由其提供方管理。
+
+=run= 只校验记录。更新辅助模块或改变原生输入后，先在项目中构建所需产品。
 
 #+begin_src sh
-cmake -S . -B build/Release
+./zbuild.py build <产品> --profile release
 #+end_src
 
-这只更新构建元数据，不编译；Debug使用独立构建树。
 CMake、Rust、Zig统一解析为 =RunSpec=：可执行路径、参数向量、工作目录及环境快照，
 再由 =launch_run()= 复用既有前台进程组和中断处理。Rust／Zig保留显式注册及原生
 产物规则。共享启动器不打印参数／环境；缺产物明确失败，=dev= 仍先显式构建再运行。

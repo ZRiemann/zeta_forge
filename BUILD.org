@@ -16,6 +16,124 @@ and server installation are managed by zsa.
 ./zbuild.py install deps --profile release
 #+end_src
 
+* Native installations
+
+=ZETA_INSTALL_ROOT= selects an absolute root (default =~/.local/zetax=).
+=--profile release= selects =<root>/Release= and =--profile debug= selects
+=<root>/Debug=. Both prefixes are self-contained with respect to each other.
+Sources, toolchains, Conan packages and =~/.local/share/zeta_forge/rust-tools=
+remain shared. Unset =ZETA_INSTALL_PREFIX= and =ZETA_DEPS_CMAKE_DIR=.
+Native commands reject these inputs. Existing flat installations are left in place.
+Rebuild old stages to produce schema 3 receipts. No migration runs automatically.
+
+After installation, source =~/git/zsa/env.sh= at the end of shell setup.
+It puts the existing =Release/bin= under =${ZETA_INSTALL_ROOT:-$HOME/.local/zetax}=
+first on PATH and excludes the matching =Debug/bin=. Set an absolute
+=ZETA_INSTALL_ROOT= before sourcing for a custom root. Source again after
+changing roots or installing Release. Check =command -v zeta_vault_server=.
+Run Debug by explicit path and pin absolute Release paths in services.
+Shell selection does not switch live data or sockets. See
+=zeta_vault/README.org= for isolated test data.
+
+For a minimal installation from sibling checkouts, run this from Forge.
+Repeat with =profile= set to =release= for the other configuration.
+
+#+begin_src sh
+profile=debug
+./zbuild.py build deps --profile "$profile"
+./zbuild.py install deps --profile "$profile"
+(cd ../zpp && ./zbuild.py install zpp --profile "$profile")
+(cd ../zeta_vault && ./zbuild.py install zeta_vault_cpp zeta_vault_ctl --profile "$profile")
+#+end_src
+
+For direct CMake use set =CMAKE_BUILD_TYPE= and =CMAKE_INSTALL_PREFIX= to the
+matching type and prefix P. Set =CMAKE_PREFIX_PATH= to =P/lib/cmake/zeta_deps;P=.
+Rebuild and publish =deps= for each profile to install the updated
+=ForgePackages.cmake=. It checks imported targets at each managed lookup,
+including transitive Conan libraries. Refresh dependent stages together if
+their recorded =deps= identity changes.
+The project preparation command =python3 common/prepare_debian.py --project zeta_trader=
+accepts =--profile debug= and defaults to Release.
+
+** Running and recovering managed builds
+
+Use =zbuild.py install= to serialize writers to one profile prefix. Component
+installation holds the lock from recovery through dependency validation,
+configuration, build and installation. Release and Debug have separate locks.
+Finish one operation before switching roots in a shared =build/Debug= or
+=build/Release= tree. Direct CMake and Cargo commands remain available outside
+the entry point's locking and run checks.
+
+If a read reports =pending=, retry installation in that profile. If recovery
+reports an unverifiable index or a legacy journal, preserve =owners.json=,
+=pending/= and the backups under =P/share/zeta_forge/native/= for inspection.
+Do not delete or fabricate an index. Repair the prefix from verified state
+or use a fresh root. A failed zpp or Vault installation needs a component
+retry and consumer check. These components maintain their own exports.
+
+After switching roots or updating native inputs, build each executable with
+=./zbuild.py build <product> --profile <profile>= in its project. A read-only
+=run= checks the build record and executable digest. An old build tree or
+missing record requires a fresh build. Reconfiguring or building a sibling
+alone cannot refresh that record. CMake tracks the published ownership index,
+so a change to another Forge package can also require relinking.
+
+Rust projects using NNG require =P/include/nng/nng.h= and =P/lib/libnng.a=.
+Unset target-specific overrides such as =X86_64_UNKNOWN_LINUX_GNU_NNG_DIR=,
+=_NNG_STATIC= and =_NNG_NO_VENDOR=, and remove separate NNG library or
+include directory overrides. The adapter selects the prefix and static linkage.
+
+** Source prerequisite and manual verification
+
+Initialize the recursive gRPC checkout including =third_party/abseil-cpp=
+before building =deps=. A custom =ZETA_GRPC_SRC_DIR= must also be a Git
+checkout with the recorded Abseil commit available. Forge uses that source
+for the local Conan package shared by ClickHouse and gRPC. Rebuild the
+dependent packages together when this source changes. Keep the old Conan
+cache. Never publish another Abseil include tree in the profile prefix.
+
+The [[file:tests/manual/native_delivery/phase4.sh][Linux verification script]] uses bubblewrap to isolate the Forge build trees,
+copies existing lock state and writes to a temporary installation root.
+Conan caches are shared. Use an empty directory outside Forge on a volume
+with enough space for the requested builds. Run one command at a time and
+inspect its log before continuing. =PREVIEW=1= runs the deps doctor and previews
+the build and publication only. The default parallelism is four jobs.
+The script checks the other profile before and after each real step,
+including on failure. Compare the =*.before.json= and =*.after.json=
+inventories in the evidence directory if the check fails. Run steps
+sequentially so another installation cannot change the comparison.
+
+#+begin_src sh
+P4=$(mktemp -d "$HOME/forge-p4.XXXXXXXX")
+bash tests/manual/native_delivery/phase4.sh deps release "$P4"
+bash tests/manual/native_delivery/phase4.sh grpc release "$P4"
+bash tests/manual/native_delivery/phase4.sh native release "$P4"
+#+end_src
+
+=deps= runs the ClickHouse decimal ABI probe. =grpc= adds the RPC client
+to the same program. =native= builds all five Forge targets and also runs
+C++ and Rust probes. Repeat with =debug= in the same directory. Reverse the
+order in a new directory. These steps cover Forge only. Keep the logs under
+=$P4= and use =$P4/installed= as the installation root for sibling checks.
+
+** Stage 4.2 installation benchmark
+
+Use a trusted baseline directory containing the pre-optimization
+=native_publish.py= and =native_transaction.py= from the same Phase 4 worktree.
+Set =BASELINE= to that directory. After all five stages exist for a profile,
+run the [[file:tests/manual/native_delivery/publication_benchmark.py][installation benchmark]] on the target HDD with no concurrent builds.
+Repeat for Debug when its stages are ready.
+
+#+begin_src sh
+python3 -B tests/manual/native_delivery/publication_benchmark.py release "$P4" "$BASELINE"
+#+end_src
+
+The script alternates three runs per implementation in temporary prefixes
+under the evidence directory. It measures first installs, identical reinstalls
+and upgrades from deps plus gRPC to all five targets. It reuses read-only
+stages and the stage locks. It leaves =$P4/installed= untouched. Save the
+JSON output for the [[file:doc/en/phase4_profile_isolation.org::#stage-4-2][acceptance criteria]]. No builds or power-loss tests run here.
+
 * Unified build contract
 
 =./zbuild.py <command> [deliverable ...] [--profile release|debug]= defaults to release
@@ -26,7 +144,7 @@ Old flag-only, stack-first and alias syntax is invalid.
 
 =build= builds and materializes dependency packages in project-local
 =build/staging/<profile>/<target>/=. It records success only after staging completes
-and never publishes into =ZETA_INSTALL_PREFIX=. Forge stages =deps= before
+and never publishes into the selected prefix. Forge stages =deps= before
 gRPC, HPX, and Folly. The profile's =deps= stage owns the
 Conan zlib and OpenSSL static packages. Forge checks package identity for native
 Conan consumers and records their dependency on the matching =deps=.
@@ -43,12 +161,7 @@ Forge validates the staged inventory and its external references before
 publishing. Rebuild a target once if it only has a legacy completion stamp.
 Publication reads the stage even if the original build directory has been
 removed. It records owners and recovers interrupted writes under
-=<prefix>/share/zeta_forge/native/=. Use a fresh prefix for the first install
-if legacy files conflict. gRPC, HPX and Folly require matching published =deps=.
-To migrate a prefix with the old bundled libraries, run
-=./zbuild.py build grpc hpx folly --profile release= followed by
-=./zbuild.py install deps grpc hpx folly --profile release=. Older stages
-without the required receipts must be rebuilt before publication.
+=<prefix>/share/zeta_forge/native/=. gRPC, HPX and Folly require matching published =deps=.
 HPX publication removes build-tree settings for HPX and its bundled Stdexec
 from the installed CMake configuration. The HPX package stages the Conan
 CMake metadata for Asio, Hwloc and Jemalloc and uses it from its installed
@@ -154,12 +267,12 @@ JDK major version. Toolchain preparation inherits the active proxy.
   the existing surface, without promoting other internals to public APIs.
 - CLI verbs, profiles, selection order, exit codes, forwarded argv and the
   =ZETA_BUILD_DONE= record are covered by the Forge regression suite.
-- Native staging uses =build/staging/<profile>/<target>/= and a schema-1
-  =.zeta-build-complete.json=. Published ownership and pending journal records
-  use schema 1 beneath =<prefix>/share/zeta_forge/native/=. Conan state stays
+- Native staging uses =build/staging/<profile>/<target>/= and a schema-3
+  =.zeta-build-complete.json=. Published ownership uses schema 1 and the
+  pending journal uses schema 2 beneath =<prefix>/share/zeta_forge/native/=. Conan state stays
   under =build/conan-state/<target>/<profile>/= with schema-1 Forge receipts
-  and the Conan 2 lock format. The published OpenSSL manifest and CMake
-  =.zeta-run/<CMake-profile>/<target>/= metadata use schema 1. The Rust
+  and the Conan 2 lock format. The published OpenSSL manifest uses schema 1.
+  CMake =.zeta-run/<CMake-profile>/<target>/= metadata uses schema 3. The Rust
   catalog and project descriptors use schema 2, the project registry uses
   schema 1, and locked dependency reports use schema 2.
 - Forge discovery considers the explicit =ZETAX_ROOT= workspace first. The

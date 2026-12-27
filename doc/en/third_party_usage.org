@@ -21,7 +21,7 @@ set it manually without depending on =zsa=:
 
 #+begin_src bash
 export ZETAX_ROOT=/path/to/workspace
-export ZETA_INSTALL_PREFIX=$HOME/.local
+export ZETA_INSTALL_ROOT=$HOME/.local/zetax
 #+end_src
 
 Prepare the Forge toolchain before first use:
@@ -39,7 +39,7 @@ cd "$ZETAX_ROOT/zeta_forge"
 * Key Environment Variables
 
 - =ZETAX_ROOT=: top-level ZetaX workspace directory, for example =~/git=.
-- =ZETA_INSTALL_PREFIX=: dependency installation prefix, defaulting to =~/.local=.
+- =ZETA_INSTALL_ROOT= selects the installation root, defaulting to =~/.local/zetax=.
 - =ZETA_3RD_DIR=: third-party source root, defaulting to =$ZETAX_ROOT/zeta_forge/3rd=.
 - =ZETA_CMAKE_UTIL_DIR=: shared CMake helper directory, defaulting to =$ZETAX_ROOT/zeta_forge/cmake_util= and normally injected into CMake by the Forge Builder.
 - =ZETA_<NAME>_SRC_DIR=: override a source checkout, for example =ZETA_GRPC_SRC_DIR= or =ZETA_TASKFLOW_SRC_DIR=. Projects can define their own source variable, such as zpp's =ZETA_ZPP_SRC_DIR=.
@@ -67,7 +67,7 @@ registry or duplicate dependency graph.
 
 External projects have three dependency-management options:
 
-1. Consume gRPC, HPX, Folly, NNG and other libraries already installed in =ZETA_INSTALL_PREFIX=.
+1. Consume gRPC, HPX, Folly, NNG and other libraries already installed in =<root>/<BuildType>=.
 2. Declare genuinely private dependencies in the project's own =builder/conanfile.py=; do not duplicate ZetaX shared Conan dependencies.
 3. Move dependency combinations shared by multiple projects into Forge's =deps= deliverable or another shared Forge library capability; project targets stay in their owning repository.
 
@@ -114,7 +114,7 @@ cd "$ZETAX_ROOT/your_project"
 Override sources or the installation prefix:
 
 #+begin_src bash
-export ZETA_INSTALL_PREFIX=$HOME/.local/zeta
+export ZETA_INSTALL_ROOT=$HOME/.local/zetax
 export ZETA_TASKFLOW_SRC_DIR=$HOME/git/taskflow
 ./zbuild.py rebuild
 #+end_src
@@ -122,7 +122,7 @@ export ZETA_TASKFLOW_SRC_DIR=$HOME/git/taskflow
 * Troubleshooting
 
 - Forge not found: set =ZETAX_ROOT=/path/to/workspace= and verify =$ZETAX_ROOT/zeta_forge= exists; without =ZETAX_ROOT=, use the standard sibling-checkout layout.
-- Dependency package missing: install the base target into =ZETA_INSTALL_PREFIX= with =install= and check =CMAKE_PREFIX_PATH=.
+- Dependency package missing: install the base target into =<root>/<BuildType>= with =install= and check =CMAKE_PREFIX_PATH=.
 - Conan toolchain missing: rerun the project entrypoint with =rebuild=, or remove the corresponding =build/<BUILD_TYPE>/conan= and retry.
 - Wrong source path: check that =ZETA_<NAME>_SRC_DIR= selects the intended checkout.
 - CMake fails after moving the build directory: use =rebuild= to clear CMake state for the current build type.
@@ -148,11 +148,14 @@ Nested submodules follow their parent's gitlinks. The gRPC prerelease adds
 Forge checks that =grpc-proto= is present for C++ code generation, including
 reflection, Channelz and health schemas.
 
-Forge configures gRPC in =package= mode for zlib and OpenSSL. Both come from
+Forge configures gRPC in =package= mode for Abseil, zlib and OpenSSL. All three come from
 the same profile's =deps= Conan stage, including with =ZETA_GRPC_SRC_DIR=.
 The installed =gRPCConfig.cmake= loads these packages from the matching
-published =deps= directory. gRPC's pkg-config files use the corresponding
-profile-specific Forge package names to resolve the same static archives.
+published =deps= directory and resolves =Threads::Threads= through CMake's
+system Threads module. Set =PKG_CONFIG_LIBDIR= to the selected prefix's
+=lib/pkgconfig= directory and clear =PKG_CONFIG_PATH= for isolated checks.
+Abseil keeps its upstream module names. The OpenSSL and zlib modules use
+profile-specific Forge names.
 
 ** Compatibility and validation boundary
 
@@ -162,8 +165,10 @@ profile-specific Forge package names to resolve the same static archives.
 - HPX includes TCP shutdown, scheduler and future/sender fixes. Rebuild
   =zpp_hpx= after publishing HPX because its package records the HPX commit.
   See [[file:hpx_upgrade.org][HPX Master Upgrade and Downstream Adaptation]].
-- gRPC enables C++ code generation and disables archive downloads. Abseil,
-  c-ares, Protobuf and RE2 come from the pinned upstream source.
+- gRPC enables C++ code generation and disables archive downloads. c-ares,
+  Protobuf and RE2 come from the pinned upstream source. Forge packages the
+  gRPC Abseil gitlink once per profile for both ClickHouse and gRPC.
+  See [[file:architecture.org::#profile-installation][the installation contract]] and [[file:../../BUILD.org][manual verification]].
 - Folly fixes =IOBuf= chain teardown and queue alignment, makes Boost optional
   in CMake and removes =Task::scheduleOn=. Use =co_withExecutor= and rebuild
   statically linked consumers against the new Folly package.
@@ -186,7 +191,7 @@ via nghttp2. HTTP/1.1 remains available for endpoints and proxies that use it.
 ./zbuild.py install deps --profile release
 #+end_src
 
-Add =<prefix>/lib/cmake/zeta_deps/<BuildType>= to the consumer's
+Add =<root>/<BuildType>/lib/cmake/zeta_deps= to the consumer's
 =CMAKE_PREFIX_PATH= so CMake can find curl and its dependencies together.
 Use =find_package(CURL CONFIG REQUIRED)= and link =CURL::libcurl=. To select
 that copy explicitly, point =CURL_DIR= at the same directory. Forge resolves

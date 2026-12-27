@@ -70,7 +70,7 @@ class CargoToolRepairTests(unittest.TestCase):
             catalog=SimpleNamespace(cargo_tools={"sample-cli": (self.specification,)}),
             toolchain_spec={"channel": "1.97.1"}, workspace_dir=self.root, manifest=manifest,
         )
-        self.config = SimpleNamespace(forge_root=self.forge, install_prefix=self.root / "prefix",
+        self.config = SimpleNamespace(forge_root=self.forge, tool_prefix=self.root / "prefix",
                                       env=self.environment)
         self.manager = RustWorkspaceManager(self.project, self.config)
 
@@ -234,7 +234,7 @@ class CargoToolRepairTests(unittest.TestCase):
             root = self.root / name
             workspace_fixtures.RustWorkspaceTests().create_project(root)
             project = load_rust_project(root, forge)
-            config = SimpleNamespace(forge_root=forge, install_prefix=self.root / "shared-prefix",
+            config = SimpleNamespace(forge_root=forge, tool_prefix=self.root / "shared-prefix",
                                      env=self.environment)
             manager = RustWorkspaceManager(project, config)
             target = manager.cargo_tool_root("dioxus-cli", "0.7.10")

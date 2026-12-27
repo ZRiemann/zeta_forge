@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .conan_policy import VERSION_OVERRIDES
+from .install_layout import InstallLayout
 
 DEFAULT_VERSION_VALUES = {
     "ZETA_CXX_STANDARD": "20",
@@ -73,10 +74,19 @@ class RepoConfig:
     common_dir: Path
     builder_dir: Path
     third_dir: Path
-    install_prefix: Path
+    install_root: Path
+    tool_prefix: Path
     cxx_standard: str
     env: dict[str, str]
     source_dirs: dict[str, Path]
+
+    def layout(self, build_type: str) -> InstallLayout:
+        for key in ("ZETA_INSTALL_PREFIX", "ZETA_DEPS_CMAKE_DIR"):
+            if key in self.env:
+                raise ValueError(f"Unsupported {key}. Unset it and use ZETA_INSTALL_ROOT.")
+        layout = InstallLayout(self.install_root, build_type)
+        layout.validate()
+        return layout
 
     def source_dir(self, env_name: str) -> Path:
         return self.source_dirs[env_name]
@@ -99,9 +109,12 @@ def load_repo_config(script_path: Path, *, project_source_defaults: dict[str, Pa
     for name, default in DEFAULT_VERSION_VALUES.items():
         env.setdefault(name, default)
 
-    install_prefix_raw = env.setdefault("ZETA_INSTALL_PREFIX", str(Path.home() / ".local"))
-    install_prefix = _expand_path(install_prefix_raw)
-    env["ZETA_INSTALL_PREFIX"] = str(install_prefix)
+    tool_prefix = Path.home() / ".local"
+    raw_root = env.get("ZETA_INSTALL_ROOT", str(tool_prefix / "zetax"))
+    install_root = Path(os.path.expandvars(raw_root)).expanduser()
+    if install_root.is_absolute():
+        install_root = install_root.resolve()
+    env["ZETA_INSTALL_ROOT"] = str(install_root)
 
     source_dirs: dict[str, Path] = {}
     for env_name, subdir in THIRD_SOURCE_ENV_TO_SUBDIR.items():
@@ -128,7 +141,8 @@ def load_repo_config(script_path: Path, *, project_source_defaults: dict[str, Pa
         common_dir=common_dir,
         builder_dir=builder_dir,
         third_dir=third_dir,
-        install_prefix=install_prefix,
+        install_root=install_root,
+        tool_prefix=tool_prefix,
         cxx_standard=env["ZETA_CXX_STANDARD"],
         env=env,
         source_dirs=source_dirs,

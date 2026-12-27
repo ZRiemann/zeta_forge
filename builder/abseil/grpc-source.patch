@@ -1,0 +1,31 @@
+--- a/conanfile.py
++++ b/conanfile.py
+@@ -5,3 +5,3 @@
+ from conan.tools.cmake import CMake, CMakeToolchain, cmake_layout
+-from conan.tools.files import export_conandata_patches, apply_conandata_patches, copy, get, load, rmdir, save
++from conan.tools.files import copy, load, rmdir, save
+ from conan.tools.microsoft import is_msvc, is_msvc_static_runtime
+@@ -35,4 +35,3 @@
+
+-    def export_sources(self):
+-        export_conandata_patches(self)
++    exports_sources = "src/*"
+
+@@ -62,6 +61,2 @@
+
+-    def source(self):
+-        get(self, **self.conan_data["sources"][self.version], strip_root=True)
+-        apply_conandata_patches(self)
+-
+     def generate(self):
+@@ -85,3 +80,2 @@
+         cmake.install()
+-        rmdir(self, os.path.join(self.package_folder, "lib", "pkgconfig"))
+
+@@ -124,3 +118,6 @@
+                         for dependency in values_list:
++                            # The 20260526 LTS exports absl::strings as its own dependency.
++                            if dependency == cmake_imported_target_name:
++                                continue
+                             if dependency.startswith("absl::"): # abseil targets
+                                 components[potential_lib_name].setdefault("requires", []).append(dependency.replace("absl::", "absl_"))
